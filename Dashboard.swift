@@ -2,10 +2,10 @@ import Charts
 import SwiftUI
 
 enum StrapPalette {
-    static let background = Color(red: 0.035, green: 0.044, blue: 0.059)
-    static let panel = Color(red: 0.070, green: 0.086, blue: 0.112)
-    static let raised = Color(red: 0.105, green: 0.131, blue: 0.169)
-    static let accent = Color(red: 0.73, green: 0.98, blue: 0.53)
+    static let background = Color.black
+    static let panel = Color(red: 0.078, green: 0.075, blue: 0.069)
+    static let raised = Color(red: 0.129, green: 0.124, blue: 0.114)
+    static let accent = HarvestMark.handleColor
     static let sleep = Color(red: 0.67, green: 0.74, blue: 1)
     static let heart = Color(red: 1, green: 0.56, blue: 0.59)
     static let exercise = Color(red: 0.50, green: 0.88, blue: 0.95)
@@ -108,12 +108,7 @@ struct DashboardScreen: View {
 
     private var title: some View {
         HStack(spacing: 9) {
-            Image(systemName: "waveform.path")
-                .font(.body.weight(.bold))
-                .foregroundStyle(StrapPalette.background)
-                .frame(width: 31, height: 31)
-                .background(StrapPalette.accent, in: RoundedRectangle(cornerRadius: 8))
-                .accessibilityHidden(true)
+            HarvestMark(height: 32)
             (Text("H").foregroundColor(StrapPalette.accent) + Text("a") + Text("RV").foregroundColor(StrapPalette.accent) + Text("est"))
                 .font(.system(.title3, design: .monospaced).weight(.bold))
                 .tracking(1.2)

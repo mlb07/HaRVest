@@ -37,6 +37,15 @@ private struct StrapWidgetTimeline: TimelineProvider {
     }
 }
 
+private struct HarvestTitle: View {
+    var body: some View {
+        HStack(spacing: 6) {
+            HarvestMark(height: 20)
+            Text("HaRVest")
+        }
+    }
+}
+
 private struct LockScreenPulse: View {
     let bpm: Int?
 
@@ -84,7 +93,7 @@ struct HarvestStatusWidget: Widget {
         ActivityConfiguration(for: StrapStatusAttributes.self) { context in
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Label("HaRVest", systemImage: "waveform.path")
+                    HarvestTitle()
                         .font(.headline)
                     Spacer()
                     if let battery = context.state.battery {
@@ -105,12 +114,12 @@ struct HarvestStatusWidget: Widget {
                 }
             }
             .padding(14)
-            .activityBackgroundTint(Color(red: 0.08, green: 0.12, blue: 0.15))
+            .activityBackgroundTint(Color.black)
             .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Label("HaRVest", systemImage: "waveform.path")
+                    HarvestTitle()
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     Text(context.state.battery.map { "\($0)%" } ?? "—")
@@ -119,11 +128,11 @@ struct HarvestStatusWidget: Widget {
                     LockScreenPulse(bpm: context.isStale ? nil : context.state.liveBPM(at: .now))
                 }
             } compactLeading: {
-                Image(systemName: "waveform.path")
+                HarvestMark(height: 20)
             } compactTrailing: {
                 LockScreenPulse(bpm: context.isStale ? nil : context.state.liveBPM(at: .now))
             } minimal: {
-                Image(systemName: "waveform.path")
+                HarvestMark(height: 20)
             }
         }
     }
