@@ -380,7 +380,7 @@ struct MotionRecordingScreen: View {
                     Text("Recordings")
                 } footer: {
                     if capture.countsSteps {
-                        Text("HaRVest’s step count is experimental. It did well on other wrist sensors but hasn’t been checked on a WHOOP strap yet.")
+                        Text("HaRVest’s step count is experimental. It hasn’t been checked on a real strap yet.")
                     }
                 }
             }

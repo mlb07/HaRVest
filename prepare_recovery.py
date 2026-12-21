@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare a private Recovery profile from the user's WHOOP export."""
+"""Prepare a private Recovery profile from your own exported history (a ZIP of CSV files)."""
 
 import argparse
 import csv
@@ -51,7 +51,7 @@ def read_sleep_archive(path):
     def timestamp(value, zone):
         stamp = datetime.fromisoformat(value)
         if stamp.tzinfo is None:
-            # WHOOP exports local clock times with a separate UTC offset.
+            # The export has local clock times with a separate UTC offset.
             stamp = datetime.fromisoformat(value + (zone.removeprefix("UTC") or "+00:00"))
         return stamp.timestamp()
 
@@ -207,8 +207,7 @@ def main():
         train_error, alpha, link = select_model(inputs[:cut], scores[:cut])
         reference = predict(fit(inputs[:cut], scores[:cut]), inputs[cut:])
         estimate = predict(fit(inputs[:cut], scores[:cut], alpha, link), inputs[cut:])
-        # The original model remains installed. Challenger results are diagnostic
-        # and do not turn the reserved test block into a tuning set.
+        # The profile uses the default fit. The tuned one is reported for comparison.
         production[name] = fit(inputs, scores)
         evaluation[name] = {
             "error": float(np.mean(np.abs(reference - actual))),

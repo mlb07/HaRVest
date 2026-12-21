@@ -1,7 +1,7 @@
 import Accelerate
 import Foundation
 
-/// whoop-activity's window and timeline models, run without ONNX Runtime.
+/// Runs the window and timeline models that name workouts.
 ///
 /// `ActivityModel.bin` holds both graphs. Without it, workouts are detected from
 /// heart rate alone.
@@ -43,7 +43,7 @@ final class ActivityModel {
     private var window: Graph!
     private var temporal: Graph!
 
-    var name: String { "whoop-activity \(version)" }
+    var name: String { "activity \(version)" }
 
     init?(_ data: Data) {
         let bytes = [UInt8](data)
@@ -79,7 +79,7 @@ final class ActivityModel {
         // Reject a file that does not run, rather than failing later in the background.
         let classes = card.classes.count
         guard classes >= 2, card.classes.contains("sports"), card.classes.contains("walking"),
-              let check = try? classify(Array(repeating: 0, count: WhoopActivityConstants.windowSamples * 3)),
+              let check = try? classify(Array(repeating: 0, count: ActivityConstants.windowSamples * 3)),
               check.probs.count == classes, check.probs.allSatisfy(\.isFinite),
               check.sport.count == (card.sports?.classes.count ?? check.sport.count),
               let refined = try? refine([check.probs], rms: [0], hrElevation: [.nan], times: [0]),
@@ -137,7 +137,7 @@ final class ActivityModel {
     /// Stage 1: class probabilities (in `card.classes` order) and sport scores for one
     /// 10 s window of 200 × 3 samples in g.
     func classify(_ accel: [Float]) throws -> (probs: [Float], sport: [Float]) {
-        let samples = WhoopActivityConstants.windowSamples
+        let samples = ActivityConstants.windowSamples
         guard accel.count == samples * 3 else { throw Failure.shape("window") }
         let out = try run(window, [Tensor(shape: [1, samples, 3], data: accel)])
         guard out[0].count == card.classes.count else { throw Failure.shape("logits") }

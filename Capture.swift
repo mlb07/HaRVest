@@ -153,8 +153,8 @@ final class Capture: NSObject, ObservableObject {
     private static let data = uuid("0005")
     private static let heartService = CBUUID(string: "180D")
     private static let heartRate = CBUUID(string: "2A37")
-    private static let idKey = "pairedWhoopID"
-    private static let nameKey = "pairedWhoopName"
+    private static let idKey = StoredData.pairedIDKey
+    private static let nameKey = StoredData.pairedNameKey
     private static let pauseKey = "collectionPaused"
     private static let motionKey = "sleepMotionEnabled"
     private static let keepMotionKey = "harvest.keepRawMotion"
@@ -216,9 +216,9 @@ final class Capture: NSObject, ObservableObject {
     private var writer: CBCharacteristic?
     private var subscriptions: [CBCharacteristic] = []
     private var subscribing: CBUUID?
-    private var decoder = WhoopFrames()
-    private var eventDecoder = WhoopFrames()
-    private var responseDecoder = WhoopFrames()
+    private var decoder = StrapFrames()
+    private var eventDecoder = StrapFrames()
+    private var responseDecoder = StrapFrames()
     private var backfill: StrapHistorySync?
     private var backfillStarted: Date?
     private var backfillProgress: Date?
@@ -347,7 +347,7 @@ final class Capture: NSObject, ObservableObject {
     func scan() {
         guard canScan, !scanning else { return }
         nearby = central.retrieveConnectedPeripherals(withServices: [Self.service]).map {
-            NearbyStrap(peripheral: $0, name: $0.name ?? "WHOOP 4.0")
+            NearbyStrap(peripheral: $0, name: $0.name ?? "Strap")
         }
         scanning = true
         status = nearby.isEmpty ? "Looking for nearby straps" : "Select your strap"
@@ -390,8 +390,7 @@ final class Capture: NSObject, ObservableObject {
     func forget() {
         stopMotionRecording()
         setPaused(false)
-        defaults.removeObject(forKey: Self.idKey)
-        defaults.removeObject(forKey: Self.nameKey)
+        StoredData.forgetPairedStrap(defaults)
         advanceStrapHistory = false
         defaults.removeObject(forKey: Self.advanceHistoryKey)
         pairedID = nil
@@ -1382,7 +1381,7 @@ final class Capture: NSObject, ObservableObject {
         action = command
         if command == .live, payload == [1] { lastLiveRequest = Date() }
         sequence &+= 1
-        strap.writeValue(WhoopFrames.command(command.rawValue, sequence: sequence, payload: payload),
+        strap.writeValue(StrapFrames.command(command.rawValue, sequence: sequence, payload: payload),
                          for: writer, type: .withResponse)
         let sequence = self.sequence
         DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self, weak strap] in
@@ -1570,9 +1569,9 @@ final class Capture: NSObject, ObservableObject {
         action = nil
         subscriptions = []
         subscribing = nil
-        decoder = WhoopFrames()
-        eventDecoder = WhoopFrames()
-        responseDecoder = WhoopFrames()
+        decoder = StrapFrames()
+        eventDecoder = StrapFrames()
+        responseDecoder = StrapFrames()
         collectionEnabled = false
         discoveringGATT = false
         rawSampling = false
@@ -1806,7 +1805,7 @@ final class Capture: NSObject, ObservableObject {
         connectionDeadline?.cancel()
         if candidateID == peripheral.identifier {
             let name = nearby.first(where: { $0.id == peripheral.identifier })?.name
-                ?? peripheral.name ?? "WHOOP 4.0"
+                ?? peripheral.name ?? "Strap"
             pairedID = peripheral.identifier
             pairedName = name
             batteryReading = defaults.data(forKey: Self.batteryKey(peripheral.identifier)).flatMap {
@@ -1882,7 +1881,7 @@ extension Capture: CBCentralManagerDelegate, CBPeripheralDelegate {
             else { resumePendingReconnect(to: peripheral, scheduleCheck: false) }
         } else if scanning, !nearby.contains(where: { $0.id == peripheral.identifier }) {
             let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String
-            nearby.append(NearbyStrap(peripheral: peripheral, name: name ?? peripheral.name ?? "WHOOP 4.0"))
+            nearby.append(NearbyStrap(peripheral: peripheral, name: name ?? peripheral.name ?? "Strap"))
             status = "Select your strap"
         }
     }
@@ -1956,7 +1955,7 @@ extension Capture: CBCentralManagerDelegate, CBPeripheralDelegate {
         guard strap === peripheral, !closing else { return }
         guard error == nil, let services = peripheral.services,
               services.contains(where: { $0.uuid == Self.service }) else {
-            close(reason: "The WHOOP 4.0 service was unavailable.")
+            close(reason: "The strap’s service was unavailable.")
             return
         }
         for service in services {

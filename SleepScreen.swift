@@ -337,7 +337,7 @@ private func sleepDuration(_ minutes: Int) -> String {
 }
 
 
-struct WhoopExportScreen: View {
+struct ImportedHistoryScreen: View {
     let profile: RecoveryProfile
 
     var body: some View {
@@ -350,7 +350,7 @@ struct WhoopExportScreen: View {
                         LabeledContent("Resting heart rate", value: "\(Int(night.restingHeartRate.rounded())) bpm")
                     }
                 }
-                .navigationTitle("WHOOP Recovery")
+                .navigationTitle("Imported Recovery")
             }
             if let archive = profile.sleepArchive, !archive.isEmpty {
                 NavigationLink {
@@ -362,18 +362,18 @@ struct WhoopExportScreen: View {
                                          value: sleepDuration(Int(night.minutes.rounded())) + (night.isNap ? " · Nap" : ""))
                         }
                     }
-                    .navigationTitle("WHOOP sleep history")
+                    .navigationTitle("Imported sleep history")
                 } label: {
-                    LabeledContent("WHOOP sleep history", value: "\(archive.count) sessions")
+                    LabeledContent("Imported sleep history", value: "\(archive.count) sessions")
                 }
             } else {
                 NavigationLink {
                     List(profile.history.reversed()) { entry in
                         LabeledContent(entry.day, value: sleepDuration(Int(entry.sleepMinutes.rounded())))
                     }
-                    .navigationTitle("WHOOP sleep history")
+                    .navigationTitle("Imported sleep history")
                 } label: {
-                    LabeledContent("WHOOP sleep history", value: "\(profile.history.count) nights")
+                    LabeledContent("Imported sleep history", value: "\(profile.history.count) nights")
                 }
             }
 
@@ -382,11 +382,11 @@ struct WhoopExportScreen: View {
                     List(Array(journal.reversed().enumerated()), id: \.offset) { _, answer in
                         LabeledContent(answer.habit, value: answer.day + " · " + (answer.answer ? "Yes" : "No"))
                     }
-                    .navigationTitle("WHOOP journal")
+                    .navigationTitle("Imported journal")
                 }
             }
         }
-        .navigationTitle("WHOOP export")
+        .navigationTitle("Imported history")
     }
 
     private func sleepDuration(_ minutes: Int) -> String { "\(minutes / 60) hr \(minutes % 60) min" }

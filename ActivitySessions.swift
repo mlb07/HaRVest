@@ -1,8 +1,6 @@
-// From whoop-activity 1.5.0 (swift/WhoopActivity/Sources/WhoopActivityCore), unchanged.
 import Foundation
 
-// Per-window class probabilities → workout sessions. Port of whoopact/postprocess.py
-// (identical results; checked by the fixture tests).
+// Per-window class probabilities → workout sessions.
 //
 //  1. centred moving average in time (smooth_s)
 //  2. workouts from P(workout classes) alone, hysteresis on_thr/off_thr; where a gym-floor type
@@ -12,7 +10,7 @@ import Foundation
 //  5. drop workouts < min_workout_s, and those whose median HR < resting + min_hr_elev_bpm
 //  6. walks found afterwards, only outside workouts (>= min_walk_s, walking share >= min_walk_conf)
 
-private let WIN_S = WhoopActivityConstants.windowSeconds
+private let WIN_S = ActivityConstants.windowSeconds
 
 /// The session parameters to use for windows starting at `t`: the duty-cycled set when windows
 /// are ~1 per minute apart (and the card has one), else the continuous set.
@@ -26,7 +24,7 @@ public func sessionParams(for t: [Double], card: ModelCard, stage1Only: Bool = f
         let d = zip(st.dropFirst(), st).map { $0 - $1 }.sorted()
         let m = d.count / 2
         let med = d.count % 2 == 1 ? d[m] : (d[m - 1] + d[m]) / 2
-        if med > WhoopActivityConstants.dutySpacingSeconds { return duty }
+        if med > ActivityConstants.dutySpacingSeconds { return duty }
     }
     return base
 }
@@ -49,7 +47,7 @@ public func detectSessions(probs: [[Float]], t: [Double], hrElev: [Double]? = ni
     let wc = card.workoutClasses
     let workIdx = wc.map { c in classes.firstIndex(of: c)! }
     let walkIdx = classes.firstIndex(of: "walking")!
-    let gym = WhoopActivityConstants.gymFamily
+    let gym = ActivityConstants.gymFamily
 
     // prefix sums for the moving averages
     var cw = [Double](repeating: 0, count: N + 1), ck = cw

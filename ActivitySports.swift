@@ -1,4 +1,3 @@
-// From whoop-activity 1.5.0 (swift/WhoopActivity/Sources/WhoopActivityCore), unchanged.
 import Foundation
 
 /// Pool evidence only within a located sport clip. A nil answer preserves the generic type.

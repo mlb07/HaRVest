@@ -91,21 +91,39 @@ struct LiveSampleBuffer {
 /// Keeps data saved before the app was renamed. The old folder is used where it is,
 /// so the health database never has to move.
 enum StoredData {
-    static let earlierFolder = "WhoopPrivate"
-    static let earlierPrefix = "mhoop."
     static let prefix = "harvest."
+    static let pairedIDKey = "harvest.pairedStrapID"
+    static let pairedNameKey = "harvest.pairedStrapName"
 
     static func folder(in support: URL) -> URL {
-        let earlier = support.appendingPathComponent(earlierFolder, isDirectory: true)
-        return FileManager.default.fileExists(atPath: earlier.path) ? earlier :
-            support.appendingPathComponent("Harvest", isDirectory: true)
+        if let earlier = LegacyNames.folder.map({ support.appendingPathComponent($0, isDirectory: true) }),
+           FileManager.default.fileExists(atPath: earlier.path) { return earlier }
+        return support.appendingPathComponent("Harvest", isDirectory: true)
     }
 
     /// Copies settings to their new names once, without replacing anything already set.
     static func adoptEarlierSettings(_ defaults: UserDefaults) {
-        for (key, value) in defaults.dictionaryRepresentation() where key.hasPrefix(earlierPrefix) {
-            let renamed = prefix + key.dropFirst(earlierPrefix.count)
-            if defaults.object(forKey: renamed) == nil { defaults.set(value, forKey: renamed) }
+        if let earlierPrefix = LegacyNames.settingsPrefix {
+            for (key, value) in defaults.dictionaryRepresentation() where key.hasPrefix(earlierPrefix) {
+                let renamed = prefix + key.dropFirst(earlierPrefix.count)
+                if defaults.object(forKey: renamed) == nil { defaults.set(value, forKey: renamed) }
+            }
+        }
+        // The strap's ID and name belong together, so an old name never joins a newer ID.
+        if let oldID = LegacyNames.pairedStrapID, defaults.object(forKey: pairedIDKey) == nil,
+           let id = defaults.string(forKey: oldID) {
+            if let oldName = LegacyNames.pairedStrapName, let name = defaults.string(forKey: oldName),
+               defaults.object(forKey: pairedNameKey) == nil {
+                defaults.set(name, forKey: pairedNameKey)
+            }
+            defaults.set(id, forKey: pairedIDKey)
+        }
+    }
+
+    /// Clears the old names too, so a forgotten strap isn't copied back at the next launch.
+    static func forgetPairedStrap(_ defaults: UserDefaults) {
+        for key in [pairedIDKey, pairedNameKey, LegacyNames.pairedStrapID, LegacyNames.pairedStrapName] {
+            if let key { defaults.removeObject(forKey: key) }
         }
     }
 }

@@ -1,10 +1,8 @@
 # Third-party notices
 
-## Atria WHOOP 4 R10 counter fields
+## Atria
 
-The frame sequence and firmware counter extraction in `Packets.swift`
-is adapted from `Atria/Atria/AtriaWhoop4R10Record.swift` at
-[Atria commit 8fedbbd](https://github.com/adidshaft/atria/blob/8fedbbdfb6a2de7640c14b4f9ddfd80123c909fb/Atria/Atria/AtriaWhoop4R10Record.swift).
+Parts of `Packets.swift` are adapted from [Atria](https://github.com/adidshaft/atria).
 
 MIT License
 

@@ -182,7 +182,7 @@ enum SleepNeedComparisonStatus: Equatable {
 
     var message: String {
         switch self {
-        case .awaitingCalibration: "A sleep-need calibration from a WHOOP export is needed."
+        case .awaitingCalibration: "A sleep-need calibration from your imported history is needed."
         case .awaitingNight: "Waiting for a complete night recorded by HaRVest."
         case .awaitingHistory: "The comparison needs two earlier nights with enough sleep data."
         case .awaitingStrain: "Waiting for enough heart-rate data between consecutive bedtimes."

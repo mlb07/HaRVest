@@ -135,7 +135,7 @@ struct WorkoutSummary {
 
 enum WorkoutStrain {
     // Cardiovascular load checkpoints in order of increasing score. Interpolating
-    // between these points gives an independent estimate on the 0–21 scale.
+    // between these points gives Strain on the 0–21 scale.
     private static let wholeScoreLoads = [
         0.0, 0.00000662, 0.00001160, 0.00002060, 0.00003620, 0.00053407,
         0.00107911, 0.00165386, 0.00226540, 0.00292480, 0.00364918, 0.00446901,

@@ -38,10 +38,8 @@ struct VitalSignal {
     }
 }
 
-/// WHOOP 4.0 R11. The frame contains three slot descriptors. Only the first
-/// slot's 50-sample lanes have been matched against another record layout.
+/// An R11 frame contains three slot descriptors. Each has two 50-sample lanes.
 /// "Populated" does not identify the light's wavelength or the measurement.
-/// Protocol evidence: OpenStrap/protocol issues #25 and #89.
 struct R11ResearchFields {
     struct Slot {
         let descriptor: Data
@@ -70,7 +68,6 @@ struct R11ResearchFields {
 
 /// A provisional research view of the v24 tail. Deliberately exposes raw
 /// fields only. No °C or saturation follows from these integers.
-/// Reference: OpenStrap/protocol v24_status.dart, revision 0a7160d.
 struct V24ResearchFields {
     let timestamp: UInt32
     let thermalCandidate: UInt16

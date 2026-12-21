@@ -114,7 +114,7 @@ struct SportHandsScreen: View {
             } header: {
                 Text("Your side in each sport")
             } footer: {
-                Text("HaRVest adds these to your training data so future models can learn from them. They don’t change how workouts are named yet. Sports can be harder to recognize when the strap is on your other arm.")
+                Text("HaRVest adds these to your training data export. They don’t change how workouts are named yet. Sports can be harder to recognize when the strap is on your other arm.")
             }
         }
         .scrollContentBackground(.hidden)

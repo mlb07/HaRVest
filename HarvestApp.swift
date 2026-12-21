@@ -157,7 +157,7 @@ struct HomeTabs: View {
         List {
             Section("App data") {
                 if let profile = capture.recoveryProfile {
-                    NavigationLink("WHOOP export") { WhoopExportScreen(profile: profile) }
+                    NavigationLink("Imported history") { ImportedHistoryScreen(profile: profile) }
                 }
                 NavigationLink("Backups") { BackupScreen(backup: capture.backup) }
                 #if os(iOS)
@@ -226,7 +226,7 @@ struct HomeTabs: View {
             } else {
                 Section("Nearby") {
                     if capture.canScan {
-                        Button(capture.scanning ? "Stop scan" : "Find my WHOOP") {
+                        Button(capture.scanning ? "Stop scan" : "Find my strap") {
                             if capture.scanning { capture.stopScanning() }
                             else { capture.scan() }
                         }

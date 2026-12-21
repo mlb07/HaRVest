@@ -1,6 +1,6 @@
 import Foundation
 
-/// A workout whoop-activity found in the strap's motion.
+/// A workout the activity model found in the strap's motion.
 struct ActivityLabel: Equatable {
     let interval: DateInterval
     /// The model's own name, such as "badminton".
@@ -58,7 +58,7 @@ struct ActivityLabel: Equatable {
     }
 }
 
-/// Runs whoop-activity over the motion the app archived. Each hour's windows are
+/// Runs the activity model over the motion the app archived. Each hour's windows are
 /// scored once and kept until that hour's packets change.
 final class StrapActivity {
     static let shared: StrapActivity? = ActivityModel.installed().map(StrapActivity.init)
@@ -101,8 +101,8 @@ final class StrapActivity {
                 continue
             }
             let made = makeWindows(accel: Self.samples(try archive.motion(receivedFrom: from, to: to)),
-                                   hopS: model.card.recommendedHopS ?? WhoopActivityConstants.gridSeconds)
-            let size = WhoopActivityConstants.windowSamples * 3
+                                   hopS: model.card.recommendedHopS ?? ActivityConstants.gridSeconds)
+            let size = ActivityConstants.windowSamples * 3
             var scored: [Window] = []
             for i in 0..<made.count where made.starts[i] >= start && made.starts[i] < end {
                 let result = try model.classify(Array(made.accel[(i * size)..<((i + 1) * size)]))
@@ -124,10 +124,10 @@ final class StrapActivity {
                               sportLogits: windows.map(\.sport)).compactMap(ActivityLabel.init)
     }
 
-    /// Each window's median pulse above resting over its ten seconds, as whoop-activity's
-    /// makeWindows computes it, with every second looked up in one pass.
+    /// Each window's median pulse above resting over its ten seconds, with every
+    /// second looked up in one pass.
     static func elevation(_ starts: [Double], heart: [HrSample], restingBPM: Double) -> [Double] {
-        let seconds = WhoopActivityConstants.hrLength
+        let seconds = ActivityConstants.hrLength
         let lookups = starts.indices.flatMap { w in (0..<seconds).map { (w, starts[w] + Double($0)) } }
             .sorted { $0.1 < $1.1 }
         let values = hrAt1Hz(heart, times: lookups.map(\.1))

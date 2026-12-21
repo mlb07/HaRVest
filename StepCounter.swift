@@ -60,9 +60,8 @@ enum MotionSegments {
     }
 }
 
-/// Counts steps from continuous wrist acceleration. Two small convolutional
-/// networks find footfalls, and boosted trees count from the rhythm of each
-/// 10-second window.
+/// Counts steps from continuous wrist acceleration, 10 seconds at a time. Two small
+/// networks find footfalls, and decision trees count from the rhythm of each window.
 final class StepCounter {
     private static let rate = 25
     private static let window = 250
@@ -198,7 +197,7 @@ final class StepCounter {
         return starts.indices.reduce(0) { total, index in
             let trees = max(0, tree(features[index]) * coverage[index])
             var estimate = (trees + second[index]) / 2
-            // The first network misses most running steps, so it votes only when it agrees.
+            // The first network votes only when it is close to the other estimates.
             if abs(first[index] - estimate) <= 3 * coverage[index] {
                 estimate = trees / 2 + first[index] / 4 + second[index] / 4
             }
@@ -242,7 +241,7 @@ final class StepCounter {
 
 extension StepCounter {
     /// Four orientation-free channels at 25 Hz: vertical, horizontal, change and magnitude.
-    /// The training data was sampled at 15 Hz, so the strap's motion passes through the same rate.
+    /// The model expects motion that has passed through 15 Hz.
     private static func channels(_ segment: MotionSegment) -> [[Float]] {
         let axes = (0..<3).map { axis in
             upsampled(sampledAt15(smoothed(segment.samples.map { $0[axis] }, rate: segment.rate), rate: segment.rate))

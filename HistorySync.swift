@@ -4,8 +4,7 @@ struct StoredHistoryReading {
     let time: Double
     let heart: HeartReading
 
-    /// The v12/v24 heart layout is validated against Gen4 records. Other
-    /// versions are preserved as raw frames until their layouts are verified.
+    /// Reads the v12/v24 heart layout. Other versions are kept as raw frames.
     init?(_ frame: Data) {
         guard frame.count == 104, frame[4] == 0x2f,
               frame[5] == 12 || frame[5] == 24 else { return nil }
@@ -83,7 +82,7 @@ struct StrapHistorySync {
             }
         } else if frame[4] == 0x34 {
             // Retain historical IMU notifications during a sync. Their role in
-            // the WHOOP 4 batch count is unverified, so keep the existing ACK rules.
+            // the batch count is unverified, so the ACK rules leave them out.
             if imuFrames.count < 512, uniqueFrames.insert(frame).inserted { imuFrames.append(frame) }
         } else if frame[4] == 0x2f || (started && [0x30, 0x32, 0x35, 0x36, 0x37].contains(frame[4])) {
             if uniqueFrames.insert(frame).inserted { frames.append(frame) }
@@ -107,7 +106,6 @@ struct StrapHistorySync {
 
 /// Gravity is banked separately from heart rate. Some Gen4 v25 records
 /// contain an orientation vector and no verified per-second heart value.
-/// The v12/v24 and v25 layouts are documented by the NOOP protocol project.
 struct StoredHistoryMotion {
     let time: Double
     let axis: SIMD3<Double>

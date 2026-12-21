@@ -1,16 +1,14 @@
-// From whoop-activity 1.5.0 (swift/WhoopActivity/Sources/WhoopActivityCore). Only minBurstSeconds differs.
 import Foundation
 
 /// Fixed by the model.
-public enum WhoopActivityConstants {
+public enum ActivityConstants {
     public static let sampleRateHz: Double = 20       // model input rate
     public static let windowSeconds: Double = 10
     public static let windowSamples: Int = 200        // 10 s at 20 Hz
     public static let hrLength: Int = 10              // 1 Hz HR values per window
     public static let gravity: Double = 9.80665       // m/s² per g
     /// Shortest motion burst that is still classified (duty-cycled capture, e.g. 3–8 s per minute).
-    /// 2.9, not 3: three 1 s packets of 100 Hz samples span 2.99 s from first to last sample.
-    /// HaRVest: a WHOOP 4.0 samples at about 104 Hz, so three full packets span 2.87 s. 2.85 keeps them.
+    /// The strap samples at about 104 Hz, so three full packets span 2.87 s. 2.85 keeps them.
     public static let minBurstSeconds: Double = 2.85
     /// Median spacing between windows above this → the duty-cycled session parameters are used.
     public static let dutySpacingSeconds: Double = 20
@@ -99,8 +97,7 @@ public struct ModelCard: Codable, Sendable {
     public var classes: [String]
     public var workoutClasses: [String]
     public var recommendedHopS: Double?
-    /// false/absent: don't give HR to the window model (v1.2 learned "HR present = not sports"); HR still feeds
-    /// the temporal model and the session rules.
+    /// false/absent: don't give HR to the window model. HR still feeds the temporal model and the session rules.
     public var windowModelUsesHr: Bool?
     public var temporal: Temporal?
     public var postprocess: Postprocess

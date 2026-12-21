@@ -39,7 +39,7 @@ struct WorkoutMotionCapture {
     private static func minute(_ time: Date) -> Int { Int(floor(time.timeIntervalSince1970 / 60)) }
 }
 
-/// The class names whoop-activity's training and test tools accept. Anything else
+/// The class names used in labels.csv. Anything else
 /// is left unlabelled in labels.csv and kept by name in workouts.csv.
 enum TrainingLabel {
     static let classes: Set<String> = ["none", "walking", "running", "cycling", "stairs", "strength", "hiit", "jump_rope",
@@ -89,8 +89,7 @@ enum TrainingLabel {
     ]
 }
 
-/// Writes labelled days in whoop-activity's strap recording format:
-/// one folder per day named `<participant>_<date>` with accel.csv (t,x,y,z in g on the
+/// Writes labelled days: one folder per day named `<participant>_<date>` with accel.csv (t,x,y,z in g on the
 /// strap clock), labels.csv, hr.csv and rest_hr.txt, plus workouts.csv with HaRVest's own names
 /// and wear.csv with the wearer's wrist and hands.
 enum TrainingExport {
@@ -171,7 +170,7 @@ enum TrainingExport {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let written = try writeMotion(archive: archive, day: day, rows: rows,
                                           to: folder.appendingPathComponent("accel.csv"))
-            // whoop-activity rejects a day without motion inside a label, so leave such days out.
+            // A day without motion inside a label is no use, so leave it out.
             guard written.labelled > 0 else {
                 try FileManager.default.removeItem(at: folder)
                 summary.skippedDays += 1
@@ -195,9 +194,9 @@ enum TrainingExport {
             summary.samples += written.samples
         }
         try write([
-            "HaRVest training data from a WHOOP 4.0 strap. This is private health data: share it only with people you trust.",
+            "HaRVest training data from your strap. This is private health data: share it only with people you trust.",
             "",
-            "One folder per day, named <participant>_<date>, in whoop-activity's strap recording format:",
+            "One folder per day, named <participant>_<date>:",
             "accel.csv  t,x,y,z: every motion sample HaRVest kept, in g, t in Unix seconds on the strap clock.",
             "           Short bursts most of the day, nonstop during workouts when \"Record workouts in full\" is on.",
             "labels.csv start,end,class: workouts the wearer logged or confirmed, and labelled motion recordings.",

@@ -50,8 +50,7 @@ struct HeartReading {
         let intervals = (0..<count).map { Double(u16(frame, offset + 2 + 2 * $0)) }
         var deviceTime: Double?
         if frame.count == 28, frame[4] == 0x28, frame[5] == 2, frame[22] == 1 {
-            // Gen4 live revision 2. The clock matched the paired R10 records
-            // in a replay of 141 real packet pairs.
+            // Live revision 2 carries the strap's clock.
             deviceTime = StrapClock.timestamp(frame, at: 6)
         }
         return Self(bpm: bpm, intervals: intervals, deviceTime: deviceTime)
@@ -70,8 +69,8 @@ struct HeartReading {
     }
 }
 
-/// A raw firmware coordinate for research. This is not a validated step total.
-/// Counter and sequence fields adapted from AtriaWhoop4R10Record (MIT).
+/// The strap's own raw counter. This is not a step total.
+/// Counter and sequence fields adapted from Atria (MIT).
 struct R10StepCounterSample: Equatable {
     let deviceTime: Double
     let sequence: UInt16
@@ -117,7 +116,7 @@ private func u16(_ bytes: [UInt8], _ offset: Int) -> Int {
     Int(bytes[offset]) | Int(bytes[offset + 1]) << 8
 }
 
-struct WhoopFrames {
+struct StrapFrames {
     private var pending: [UInt8] = []
     private var resynchronizing = false
     private(set) var discarded: UInt64 = 0
