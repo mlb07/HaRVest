@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIcons</key>
+    <dict>
+        <key>CFBundlePrimaryIcon</key>
+        <dict>
+            <key>CFBundleIconFiles</key>
+            <array><string>HarvestIcon</string></array>
+        </dict>
+    </dict>
+    <key>HarvestAppGroup</key><string>$(HARVEST_APP_GROUP)</string>
+    <key>NSSupportsLiveActivities</key>
+    <true/>
+    <key>HarvestHealthKit</key>
+    <string>$(HARVEST_HEALTHKIT_ENABLED)</string>
+    <key>HarvestStrapWrist</key>
+    <string>$(HARVEST_STRAP_WRIST)</string>
+    <key>HarvestRacketHand</key>
+    <string>$(HARVEST_RACKET_HAND)</string>
+    <key>NSHealthUpdateUsageDescription</key>
+    <string>Save selected HaRVest workouts, sleep and heart readings to Apple Health when you turn on sync.</string>
+    <key>UIBackgroundModes</key>
+    <array><string>bluetooth-central</string><string>location</string></array>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Save your route, distance and pace on this iPhone when you turn on GPS for a workout.</string>
+    <key>NSMotionUsageDescription</key>
+    <string>HaRVest uses your iPhone’s motion history to help distinguish runs and bike rides. This stays on your phone.</string>
+</dict>
+</plist>

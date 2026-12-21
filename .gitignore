@@ -1,0 +1,7 @@
+DerivedData/
+xcuserdata/
+__pycache__/
+.DS_Store
+*.sqlite*
+*.zip
+Local.xcconfig
