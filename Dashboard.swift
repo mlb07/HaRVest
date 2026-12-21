@@ -224,8 +224,8 @@ struct DashboardScreen: View {
             }
             NavigationLink { DayStrainScreen(log: log, capture: capture, selectedDay: pastDay, historicalStrain: history?.strain) } label: {
                 metricTile("Strain", icon: "bolt", tint: StrapPalette.exercise,
-                           value: strain?.score?.formatted(.number.precision(.fractionLength(1))),
-                           detail: strain.flatMap { $0.score == nil ? nil : $0.coverage < 0.8 ? "Partial data" : "Out of 21" },
+                           value: strain?.score.map(WorkoutStrain.text),
+                           detail: strain.flatMap { $0.score == nil ? nil : $0.coverage < 0.8 ? "Partial data" : "Out of 10" },
                            progress: strain?.score.map { $0 / 21 })
             }
         }

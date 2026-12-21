@@ -90,8 +90,6 @@ struct HomeTabs: View {
     @State private var confirmingFullBackfill = false
     @AppStorage("harvest.strapWrist") private var strapWrist =
         Bundle.main.object(forInfoDictionaryKey: "HarvestStrapWrist") as? String ?? ""
-    @AppStorage("harvest.racketHand") private var racketHand =
-        Bundle.main.object(forInfoDictionaryKey: "HarvestRacketHand") as? String ?? ""
 
     enum Page: Hashable { case today, workouts, health, strap }
 
@@ -180,11 +178,7 @@ struct HomeTabs: View {
                     Text("Left").tag("left")
                     Text("Right").tag("right")
                 }
-                Picker("Racket hand", selection: $racketHand) {
-                    Text("Unspecified").tag("")
-                    Text("Left").tag("left")
-                    Text("Right").tag("right")
-                }
+                NavigationLink("Sport hands") { SportHandsScreen() }
             }
             if capture.pairedName != nil {
                 Section("Strap battery") {

@@ -91,7 +91,8 @@ enum TrainingLabel {
 
 /// Writes labelled days in whoop-activity's strap recording format:
 /// one folder per day named `<participant>_<date>` with accel.csv (t,x,y,z in g on the
-/// strap clock), labels.csv, hr.csv and rest_hr.txt, plus workouts.csv with HaRVest's own names.
+/// strap clock), labels.csv, hr.csv and rest_hr.txt, plus workouts.csv with HaRVest's own names
+/// and wear.csv with the wearer's wrist and hands.
 enum TrainingExport {
     struct Labelled: Equatable {
         let start: Date
@@ -99,6 +100,7 @@ enum TrainingExport {
         let name: String
         let label: String?
         let source: String
+        var activity: WorkoutActivity? = nil
     }
 
     struct Summary: Equatable {
@@ -113,7 +115,7 @@ enum TrainingExport {
         let logged = workouts.filter { !$0.isAutomatic }.compactMap { workout -> Labelled? in
             guard let end = workout.end, end > workout.start else { return nil }
             return .init(start: workout.start, end: end, name: workout.activity.title,
-                         label: TrainingLabel.name(for: workout.activity), source: "workout")
+                         label: TrainingLabel.name(for: workout.activity), source: "workout", activity: workout.activity)
         }
         let recorded = recordings.compactMap { recording -> Labelled? in
             guard let end = recording.ended, end > recording.started else { return nil }
@@ -142,7 +144,7 @@ enum TrainingExport {
     }
 
     static func build(heart: HeartHistory, archive: MotionArchive, into root: URL, participant: String,
-                      restingBPM: Int, calendar: Calendar = .current) throws -> Summary {
+                      restingBPM: Int, wear: WearSettings = .init(), calendar: Calendar = .current) throws -> Summary {
         try? FileManager.default.removeItem(at: root)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let all = labels(workouts: try heart.savedWorkouts(), recordings: try archive.recordings())
@@ -182,9 +184,12 @@ enum TrainingExport {
                       to: folder.appendingPathComponent("hr.csv"))
             try write(["\(restingBPM)"], to: folder.appendingPathComponent("rest_hr.txt"))
             let named = all.filter { $0.end > day.start && $0.start < day.end }
-            try write(["start,end,name,class,source"] + named.map {
-                "\(format($0.start.timeIntervalSince1970)),\(format($0.end.timeIntervalSince1970)),\(csv($0.name)),\($0.label ?? ""),\($0.source)"
+            try write(["start,end,name,class,source,strap_arm"] + named.map {
+                "\(format($0.start.timeIntervalSince1970)),\(format($0.end.timeIntervalSince1970)),\(csv($0.name)),\($0.label ?? ""),\($0.source),\($0.activity.flatMap(wear.strapArm) ?? "")"
             }, to: folder.appendingPathComponent("workouts.csv"))
+            try write(["setting,value", "strap_wrist,\(wear.strapWrist)"] + SportHand.allCases.map {
+                "\($0.rawValue),\(wear.hands[$0] ?? "")"
+            }, to: folder.appendingPathComponent("wear.csv"))
             summary.days += 1
             summary.labels += rows.count
             summary.samples += written.samples
@@ -201,6 +206,8 @@ enum TrainingExport {
             "hr.csv     t,bpm: one pulse reading a second.",
             "rest_hr.txt resting pulse in bpm.",
             "workouts.csv: the same intervals with HaRVest's own names, including ones with no class.",
+            "           strap_arm is what the strap's arm does there: playing or other, or lead or trail in golf and boxing.",
+            "wear.csv   the strap's wrist and the wearer's side in each sport, as set when this was exported.",
             "",
             "Days without motion inside a label are left out: \(summary.skippedDays).",
         ], to: root.appendingPathComponent("README.txt"))

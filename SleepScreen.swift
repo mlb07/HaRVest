@@ -99,11 +99,12 @@ struct SleepScreen: View {
                 if let error = capture.sleepEditError { Text(error).foregroundStyle(.secondary) }
             }
 
-            if !capture.sleepNights.isEmpty {
-                Section("Sleep history") {
-                    ForEach(capture.sleepNights.prefix(14)) { night in
+            let pastNights = capture.sleepNights.filter { $0.id != latest?.id }
+            if !pastNights.isEmpty {
+                Section("Past nights") {
+                    PastDayPicker(title: "Night", entries: pastNights) { night in
                         NavigationLink { nightDetail(night) } label: {
-                            LabeledContent(night.endOfWindow.formatted(.dateTime.month().day()),
+                            LabeledContent("Asleep",
                                            value: sleepDuration(night.asleepMinutes) + (night.isPartial ? " · Partial" : ""))
                         }
                     }
@@ -243,10 +244,8 @@ struct SleepScreen: View {
             }
             if !capture.sleepNeedComparisons.isEmpty {
                 Section("Saved comparisons") {
-                    ForEach(capture.sleepNeedComparisons.prefix(14)) { night in
+                    PastDayPicker(title: "Night", entries: capture.sleepNeedComparisons) { night in
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(night.windowEnd, format: .dateTime.weekday().month().day())
-                                .font(.headline)
                             LabeledContent("Current model", value: sleepDuration(night.currentMinutes))
                             LabeledContent("Calibrated model", value: sleepDuration(night.candidateMinutes))
                             let coverage = night.strainSeconds / night.cycleSeconds

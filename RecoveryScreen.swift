@@ -44,9 +44,8 @@ struct HRVScreen: View {
                     .chartYScale(domain: .automatic(includesZero: false))
                     .frame(height: 140)
                     .accessibilityLabel("Measured overnight heart rate variability in milliseconds")
-                    ForEach(capture.hrvNights.prefix(14)) { hrv in
-                        LabeledContent(hrv.windowEnd.formatted(.dateTime.month(.abbreviated).day()),
-                                       value: Self.display(hrv.milliseconds))
+                    PastDayPicker(title: "Past night", entries: Array(capture.hrvNights.dropFirst())) { hrv in
+                        LabeledContent("Overnight HRV", value: Self.display(hrv.milliseconds))
                     }
                 }
             }
@@ -104,11 +103,11 @@ struct RecoveryScreen: View {
                                        value: capture.currentOvernightHRV.map(HRVScreen.display) ?? "—")
                     }
                 }
-                if !capture.recoveryNights.isEmpty {
-                    Section("Estimates from your strap") {
-                        ForEach(capture.recoveryNights.prefix(14)) { entry in
-                            LabeledContent(entry.windowEnd.formatted(.dateTime.month().day()),
-                                           value: "\(Int(entry.score.rounded())) / 100")
+                if !pastNights.isEmpty {
+                    Section("Past nights") {
+                        PastDayPicker(title: "Night", entries: pastNights) { night in
+                            LabeledContent("Recovery", value: "\(Int(night.score.rounded())) / 100")
+                            measurements(night)
                         }
                     }
                 }
@@ -123,14 +122,30 @@ struct RecoveryScreen: View {
         .onAppear { capture.refreshHistory() }
     }
 
+    private var shownNight: NightRecovery? {
+        guard let day = selectedDay ?? capture.latestRecoveryWindow else { return nil }
+        return capture.recoveryNights.first { Calendar.current.isDate($0.windowEnd, inSameDayAs: day) } ?? historicalRecovery
+    }
+
+    /// Every saved night except the one at the top of the screen.
+    private var pastNights: [NightRecovery] {
+        let shown = shownNight?.id
+        return capture.recoveryNights.filter { $0.id != shown }
+    }
+
+    @ViewBuilder
+    private func measurements(_ night: NightRecovery) -> some View {
+        if let sleep = night.sleepMinutes {
+            LabeledContent("Estimated sleep used", value: "\(Int(sleep) / 60) hr \(Int(sleep) % 60) min")
+        }
+        LabeledContent("Resting heart rate estimate", value: "\(Int(night.restingHeartRate.rounded())) bpm")
+    }
+
     private var latestNight: some View {
         Section(selectedDay.map { $0.formatted(.dateTime.weekday(.wide).month().day()) } ?? "Latest overnight estimate") {
             if capture.recoveryError {
                 Text("Recovery history couldn’t be loaded.")
-            } else if let latest = selectedDay ?? capture.latestRecoveryWindow,
-                      let night = capture.recoveryNights.first(where: {
-                          Calendar.current.isDate($0.windowEnd, inSameDayAs: latest)
-                      }) ?? historicalRecovery {
+            } else if let night = shownNight {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("\(Int(night.score.rounded()))")
                         .font(.system(size: 52, weight: .semibold, design: .rounded))
@@ -139,10 +154,7 @@ struct RecoveryScreen: View {
                     Text(night.windowEnd, format: .dateTime.weekday().month().day())
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
-                if let sleep = night.sleepMinutes {
-                    LabeledContent("Estimated sleep used", value: "\(Int(sleep) / 60) hr \(Int(sleep) % 60) min")
-                }
-                LabeledContent("Resting heart rate estimate", value: "\(Int(night.restingHeartRate.rounded())) bpm")
+                measurements(night)
             } else {
                 Text(selectedDay == nil ? "Not enough overnight data yet" : "No Recovery estimate saved for this day")
                     .font(.headline)

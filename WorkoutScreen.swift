@@ -17,8 +17,7 @@ struct WorkoutScreen: View {
         List {
             Section {
                 NavigationLink { DayStrainScreen(log: log, capture: capture) } label: {
-                    LabeledContent("Day Strain", value: log.displayedStrain.first?.score?.formatted(
-                        .number.precision(.fractionLength(1))) ?? "—")
+                    LabeledContent("Day Strain", value: log.displayedStrain.first?.score.map(WorkoutStrain.text) ?? "—")
                 }
                 Toggle("Detect workouts automatically", isOn: Binding(
                     get: { log.automaticWorkoutsEnabled }, set: log.setAutomaticWorkouts))
@@ -195,8 +194,7 @@ private struct WorkoutMetricsRows: View {
             LabeledContent("Average heart rate", value: heartRate(summary?.averageBPM))
             LabeledContent("Peak heart rate", value: heartRate(summary?.peakBPM))
             LabeledContent("Time with heart readings", value: summary.map { workoutDuration($0.measuredSeconds) } ?? "—")
-            LabeledContent("Cardio strain estimate", value: summary?.strain?.formatted(
-                .number.precision(.fractionLength(1))) ?? "—")
+            LabeledContent("Cardio strain estimate", value: summary?.strain.map(WorkoutStrain.text) ?? "—")
             if let summary, workout.heartRateProfile != nil {
                 ForEach(1...5, id: \.self) { zone in
                     LabeledContent("Zone \(zone)", value: workoutDuration(summary.zoneSeconds[zone]))
@@ -206,7 +204,7 @@ private struct WorkoutMetricsRows: View {
                 Text("Set resting and max heart rate before your next workout to estimate strain.")
                     .font(.footnote).foregroundStyle(.secondary)
             } else {
-                Text("Strain uses recorded heart rate on a 0–21 scale. Gaps add no strain.")
+                Text("Strain uses recorded heart rate on a 0–10 scale. Gaps add no strain.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -437,7 +435,7 @@ struct DayStrainScreen: View {
                     if selectedDay == nil, !log.cycleStrain.isEmpty {
                         LabeledContent("Since bedtime", value: day.day.formatted(.dateTime.weekday().hour().minute()))
                     }
-                    LabeledContent("Cardio Strain", value: day.score.map { score($0) + " / 21" } ?? "—")
+                    LabeledContent("Cardio Strain", value: day.score.map { WorkoutStrain.text($0) + " / 10" } ?? "—")
                     LabeledContent("Measured heart-rate time", value: workoutDuration(day.measuredSeconds))
                     ProgressView(value: day.coverage) {
                         Text("Recorded " + day.coverage.formatted(.percent.precision(.fractionLength(0))) + " of this period")
@@ -477,7 +475,7 @@ struct DayStrainScreen: View {
                 if let recovery = currentRecovery {
                     let recent = log.displayedStrain.dropFirst().filter { $0.coverage >= 0.45 }.compactMap(\.score)
                     let target = intent.target(recovery: recovery.score, recent: recent)
-                    LabeledContent("Estimated target", value: score(target.lowerBound) + "–" + score(target.upperBound))
+                    LabeledContent("Estimated target", value: WorkoutStrain.text(target.lowerBound) + "–" + WorkoutStrain.text(target.upperBound))
                 } else {
                     Text("A current Recovery score is needed to estimate a target.").foregroundStyle(.secondary)
                 }
@@ -488,22 +486,11 @@ struct DayStrainScreen: View {
     private var previousStrain: some View {
         if log.displayedStrain.count > 1 {
                 Section(log.cycleStrain.isEmpty ? "Previous days" : "Previous sleep cycles") {
-                    ForEach(log.displayedStrain.dropFirst()) { day in
-                        LabeledContent {
-                            Text(day.score.map(score) ?? "—").monospacedDigit()
-                        } label: {
-                            VStack(alignment: .leading) {
-                                Text(day.day, format: .dateTime.weekday().month().day())
-                                Text(workoutDuration(day.measuredSeconds) + " recorded")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
+                    PastDayPicker(title: "Day", entries: Array(log.displayedStrain.dropFirst())) { day in
+                        LabeledContent("Cardio Strain", value: day.score.map { WorkoutStrain.text($0) + " / 10" } ?? "—")
+                        LabeledContent("Measured heart-rate time", value: workoutDuration(day.measuredSeconds))
                     }
                 }
         }
-    }
-
-    private func score(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(1)))
     }
 }

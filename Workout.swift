@@ -157,6 +157,13 @@ enum WorkoutStrain {
         return 16 * seconds / (1 + exp((1 - reserve) / 0.15)) / 691_200
     }
 
+    /// Strain is worked out from 0 to 21, which the sleep planner relies on, and shown from 0 to 10.
+    static func outOfTen(_ score: Double) -> Double { score * 10 / 21 }
+
+    static func text(_ score: Double) -> String {
+        outOfTen(score).formatted(.number.precision(.fractionLength(1)))
+    }
+
     static func score(load: Double) -> Double {
         guard load > 0 else { return 0 }
         guard let upperIndex = checkpoints.firstIndex(where: { $0.load > load }) else { return 21 }

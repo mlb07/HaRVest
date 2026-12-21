@@ -893,7 +893,7 @@ final class Capture: NSObject, ObservableObject {
         guard !exportingTraining, let archive = try? openMotionArchive() else { return }
         exportingTraining = true
         trainingMessage = nil
-        let directory = storeDirectory, participant = trainingParticipant
+        let directory = storeDirectory, participant = trainingParticipant, wear = WearSettings(defaults)
         let resting = workoutLog.profile?.restingBPM ??
             recoveryProfile.map { Int($0.restingHeartRateBaseline.rounded()) } ?? 60
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("HaRVest Training Data", isDirectory: true)
@@ -902,7 +902,7 @@ final class Capture: NSObject, ObservableObject {
             var file: URL?
             do {
                 let summary = try TrainingExport.build(heart: HeartHistory(directory: directory), archive: archive,
-                                                       into: folder, participant: participant, restingBPM: resting)
+                                                       into: folder, participant: participant, restingBPM: resting, wear: wear)
                 if summary.days == 0 {
                     message = "Nothing to export yet. Log or confirm a workout while wearing the strap first."
                 } else {
