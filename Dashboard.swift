@@ -29,6 +29,8 @@ struct DashboardScreen: View {
     private var heartBuckets: [HeartBucket] { pastDay == nil ? capture.chart : history?.heart ?? [] }
     private var strain: DayStrain? { pastDay == nil ? log.displayedStrain.first : history?.strain }
 
+    private var energy: DayEnergy? { pastDay == nil ? log.dayEnergy.first : history?.energy }
+
     private var recovery: NightRecovery? {
         if pastDay != nil { return history?.recovery }
         return overnightDay.flatMap { day in capture.recoveryNights.first { Calendar.current.isDate($0.windowEnd, inSameDayAs: day) } }
@@ -58,8 +60,10 @@ struct DashboardScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 header
+                LeavingNotice(capture: capture)
                 dayHeading
                 overview
+                caloriePanel
                 heartPanel
                 workoutSection
                 if let error = pastDay == nil ? capture.historyError :
@@ -177,7 +181,7 @@ struct DashboardScreen: View {
     private func loadDay() async {
         guard let pastDay, let interval = Calendar.current.dateInterval(of: .day, for: pastDay) else { return }
         do {
-            let saved = try await capture.dashboardHistory(in: interval, profile: log.profile)
+            let saved = try await capture.dashboardHistory(in: interval, profile: log.profile, body: log.body)
             guard !Task.isCancelled, self.pastDay == pastDay else { return }
             history = saved
             historicalError = false
@@ -267,6 +271,14 @@ struct DashboardScreen: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .strapCard()
         .accessibilityElement(children: .combine)
+    }
+
+    private var caloriePanel: some View {
+        NavigationLink {
+            if log.body == nil { BodyDetailsScreen(log: log) } else { CaloriesScreen(log: log, selectedDay: pastDay, historical: energy) }
+        } label: { CalorieCard(energy: energy, hasBody: log.body != nil, isToday: pastDay == nil) }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("caloriePanel")
     }
 
     private var workoutSection: some View {
@@ -380,7 +392,7 @@ struct DashboardScreen: View {
     }
 }
 
-private extension View {
+extension View {
     func strapCard() -> some View {
         background(StrapPalette.panel, in: RoundedRectangle(cornerRadius: 15))
             .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(.white.opacity(0.10)) }

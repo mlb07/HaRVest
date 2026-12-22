@@ -84,6 +84,8 @@ enum NightHeartStream {
 
 struct SleepMinute {
     static let minimumHeartSeconds = 15
+    /// One short check's worth. More readings would make a single stir look like a waking minute.
+    static let motionReadings = 6
 
     let heartRate: Double?
     let motion: [Double]
@@ -112,7 +114,7 @@ struct SleepMinute {
         for reading in motion {
             let offset = reading.time.timeIntervalSince(window.start)
             guard offset >= 0, offset < Double(count * 60), reading.activity.isFinite, reading.activity >= 0 else { continue }
-            movement[Int(offset) / 60].append(reading.activity)
+            if movement[Int(offset) / 60].count < motionReadings { movement[Int(offset) / 60].append(reading.activity) }
         }
         return (0..<count).map { minute in
             let values = pulse[minute].values.compactMap(median)

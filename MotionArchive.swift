@@ -385,13 +385,9 @@ struct MotionRecordingScreen: View {
                 }
             }
             Section {
-                Toggle("Record workouts in full", isOn: Binding(get: { capture.recordsWorkoutMotion },
-                                                               set: capture.setRecordsWorkoutMotion))
-                    .disabled(!capture.keepsRawMotion)
-                if capture.streamingWorkoutMotion {
-                    Label("Recording workout motion now", systemImage: "waveform.path.ecg")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
+                Label(capture.streamingMotion ? "Recording motion now" : "Not moving right now, or not connected",
+                      systemImage: "waveform.path.ecg")
+                    .font(.footnote).foregroundStyle(.secondary)
                 if let file = capture.trainingExport {
                     ShareLink(item: file) { Label("Share training data", systemImage: "square.and.arrow.up") }
                 } else {
@@ -402,12 +398,11 @@ struct MotionRecordingScreen: View {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
                 }
             } header: {
-                Text("Workout training data")
+                Text("Training data")
             } footer: {
-                Text("Records nonstop motion while a workout runs in HaRVest, or once your pulse stays raised, for up to 3 hours a day. It uses more strap battery. Workouts you log or confirm become the labels. The export is private health data.")
+                Text("Motion records by itself while you move and during workouts. After a still minute it rests, then checks for movement every 30 seconds, or every minute at night. It stops at 20% strap battery, so charge the strap often. Workouts you log or confirm become the labels. The export is private health data.")
             }
             Section {
-                Toggle("Keep raw motion", isOn: Binding(get: { capture.keepsRawMotion }, set: capture.setKeepsRawMotion))
                 LabeledContent("Stored on this iPhone", value: capture.motionArchiveBytes.formatted(.byteCount(style: .file)))
                 if let file = capture.motionExport {
                     ShareLink(item: file) { Label("Share motion file", systemImage: "square.and.arrow.up") }
@@ -416,7 +411,7 @@ struct MotionRecordingScreen: View {
                         .disabled(capture.exportingMotion || capture.motionArchiveBytes == 0)
                 }
             } header: {
-                Text("Training data")
+                Text("Raw motion")
             } footer: {
                 Text("Keeps every motion packet the strap sends so step counting can be improved later. It isn’t included in HaRVest’s backups.")
             }

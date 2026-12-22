@@ -14,6 +14,7 @@ struct DashboardHistory {
     let sleep: NightSleep?
     let recovery: NightRecovery?
     let hrv: Double?
+    let energy: DayEnergy?
 }
 
 struct StrapBatteryReading: Codable, Equatable {
@@ -45,6 +46,8 @@ final class Capture: NSObject, ObservableObject {
     @Published private(set) var connected = false
     @Published private(set) var collecting = false
     @Published private(set) var paused: Bool
+    /// Set while disconnecting or forgetting waits for the strap to turn motion off.
+    @Published private(set) var leaving: LeaveRequest?
     @Published private(set) var pairedName: String?
     @Published private(set) var bpm: Int?
     @Published private(set) var batteryReading: StrapBatteryReading?
@@ -91,22 +94,21 @@ final class Capture: NSObject, ObservableObject {
     @Published private(set) var opticalSamplingEnabled: Bool
     private var lastVitalTokens: [VitalSignalKind: String] = [:]
     private var lastBreathingCheck: Date?
-    @Published private(set) var sleepMotionEnabled: Bool
-    @Published private(set) var keepsRawMotion: Bool
     @Published private(set) var motionRecording: MotionRecording?
     @Published private(set) var motionRecordings: [MotionRecording] = []
     @Published private(set) var motionMessage: String?
     @Published private(set) var motionArchiveBytes: Int64 = 0
     @Published private(set) var motionExport: URL?
     @Published private(set) var exportingMotion = false
-    @Published private(set) var recordsWorkoutMotion: Bool
-    @Published private(set) var streamingWorkoutMotion = false
+    @Published private(set) var streamingMotion = false
     @Published private(set) var trainingExport: URL?
     @Published private(set) var exportingTraining = false
     @Published private(set) var trainingMessage: String?
     private var workoutCapture = WorkoutMotionCapture()
-    private var workoutStreamStarted: Date?
-    private var workoutStreamPausedUntil: Date?
+    private var steadyMotionStarted: Date?
+    private var motionStoppedAt: Date?
+    /// Nonstop motion makes room for the strap's stored readings once an hour.
+    private var motionYieldsUntil: Date?
     private var motionArchive: MotionArchive?
     private lazy var stepCounter = StepCounter.installed()
     private var countingSteps = false
@@ -114,6 +116,7 @@ final class Capture: NSObject, ObservableObject {
     private var lastFullMotionAt: Date?
     private var motionRequestedAt: Date?
     private var rawSampling = false
+    private var motionStream = MotionStream()
     private var motionCommand = Command.rawMotion
     private var compactMotionSecond: CompactMotionSecond?
     private var compactMotionRetryAfter: Date?
@@ -156,11 +159,8 @@ final class Capture: NSObject, ObservableObject {
     private static let idKey = StoredData.pairedIDKey
     private static let nameKey = StoredData.pairedNameKey
     private static let pauseKey = "collectionPaused"
-    private static let motionKey = "sleepMotionEnabled"
-    private static let keepMotionKey = "harvest.keepRawMotion"
-    private static let workoutMotionKey = "harvest.recordWorkoutMotion"
-    private static let workoutStreamDayKey = "harvest.workoutStreamDay"
-    private static let workoutStreamSecondsKey = "harvest.workoutStreamSeconds"
+    private static let motionOnKey = "harvest.motionMayBeOn"
+    private static let leavingKey = "harvest.leaving"
     private static let participantKey = "harvest.trainingParticipant"
     private static let opticalKey = "opticalSamplingEnabled"
     private static let advanceHistoryKey = "advanceStrapHistory"
@@ -278,10 +278,9 @@ final class Capture: NSObject, ObservableObject {
         requestedWristAlarm = defaults.object(forKey: "harvest.lastWristAlarm") as? Date
         lastWristVibration = defaults.object(forKey: "harvest.wristVibration") as? Date
         paused = defaults.bool(forKey: Self.pauseKey)
-        sleepMotionEnabled = defaults.object(forKey: Self.motionKey) as? Bool ?? true
+        leaving = defaults.string(forKey: Self.leavingKey).flatMap(LeaveRequest.init)
+        motionStream = MotionStream(mayBeOn: defaults.bool(forKey: Self.motionOnKey))
         opticalSamplingEnabled = defaults.object(forKey: Self.opticalKey) as? Bool ?? true
-        keepsRawMotion = defaults.object(forKey: Self.keepMotionKey) as? Bool ?? true
-        recordsWorkoutMotion = defaults.object(forKey: Self.workoutMotionKey) as? Bool ?? true
         pairedName = defaults.string(forKey: Self.nameKey)
         let storedID = defaults.string(forKey: Self.idKey).flatMap(UUID.init(uuidString:))
         pairedID = storedID
@@ -375,38 +374,85 @@ final class Capture: NSObject, ObservableObject {
 
     func pause() {
         guard !paused, pairedID != nil else { return }
-        stopMotionRecording()
-        setPaused(true)
-        endScan()
-        close(reason: "Collection paused")
+        leave(.pause)
     }
 
     func resume() {
-        guard paused, pairedID != nil else { return }
+        guard paused || leaving != nil, pairedID != nil else { return }
+        setLeaving(nil)
         setPaused(false)
-        reconnect()
+        if strap == nil { reconnect() }
+        else if collectionEnabled { status = "Connected · waiting for readings" }
     }
 
-    func forget() {
+    func forget() { leave(.forget) }
+
+    /// Motion can stay on after a dropped link. If it might be on, wait until the strap accepts "off".
+    private func leave(_ request: LeaveRequest) {
         stopMotionRecording()
-        setPaused(false)
-        StoredData.forgetPairedStrap(defaults)
-        advanceStrapHistory = false
-        defaults.removeObject(forKey: Self.advanceHistoryKey)
-        pairedID = nil
-        batteryReading = nil
-        candidateID = nil
-        pairedName = nil
-        reconnectFailures = 0
-        nearby = []
-        endScan()
-        close(reason: "Ready to pair a strap")
+        guard motionMayBeOn else { return finishLeaving(request) }
+        setLeaving(request)
+        setPaused(false)    // A paused strap needs one more connection to turn motion off.
+        endSteadyMotion()
+        rawSampleDeadline?.cancel()
+        flushCompactMotion()
+        rawSampling = false
+        bpm = nil
+        collecting = false
+        status = "Turning motion off. Keep the strap near this iPhone."
+        if collectionEnabled, writer != nil { if action == nil { sendMotionOff() } }
+        else if strap == nil { reconnect() }
     }
 
-    func setSleepMotion(_ enabled: Bool) {
-        sleepMotionEnabled = enabled
-        defaults.set(enabled, forKey: Self.motionKey)
-        updateMotionSampling(at: Date())
+    /// Leaves without an answer from the strap. The next connection still turns motion off first.
+    func leaveWithoutStrap() {
+        guard let leaving else { return }
+        finishLeaving(leaving)
+    }
+
+    private var motionMayBeOn: Bool { motionStream.mayBeOn || defaults.bool(forKey: Self.compactMotionCleanupKey) }
+
+    private func sendMotionOff() {
+        send(defaults.bool(forKey: Self.compactMotionCleanupKey) ? .compactMotion : .rawMotion)
+    }
+
+    private func setLeaving(_ request: LeaveRequest?) {
+        leaving = request
+        defaults.set(request?.rawValue, forKey: Self.leavingKey)
+    }
+
+    private func finishLeaving(_ request: LeaveRequest) {
+        setLeaving(nil)
+        switch request {
+        case .pause:
+            setPaused(true)
+            endScan()
+            close(reason: motionMayBeOn ? "Strap disconnected. Motion may still be on until HaRVest connects again."
+                : "Strap disconnected. Motion is off.")
+        case .forget:
+            setPaused(false)
+            StoredData.forgetPairedStrap(defaults)
+            advanceStrapHistory = false
+            defaults.removeObject(forKey: Self.advanceHistoryKey)
+            pairedID = nil
+            batteryReading = nil
+            candidateID = nil
+            pairedName = nil
+            reconnectFailures = 0
+            nearby = []
+            endScan()
+            close(reason: motionMayBeOn ? "Strap forgotten. Motion may still be on until HaRVest connects again."
+                : "Done. Motion is off and the strap is forgotten.")
+        }
+    }
+
+    /// Someone swiped the app away. Nothing can run afterward, so ask for motion off now.
+    func prepareToExit() {
+        flushLiveSamples()
+        guard motionMayBeOn, writer != nil, strap?.state == .connected else { return }
+        rawSampling = false
+        action = nil
+        sendMotionOff()
     }
 
     func setOpticalSampling(_ enabled: Bool) {
@@ -525,7 +571,8 @@ final class Capture: NSObject, ObservableObject {
         return try history?.heartReading(inMinute: minute, in: window)
     }
 
-    func dashboardHistory(in day: DateInterval, profile: WorkoutHeartRateProfile?) async throws -> DashboardHistory {
+    func dashboardHistory(in day: DateInterval, profile: WorkoutHeartRateProfile?,
+                          body: BodyProfile?) async throws -> DashboardHistory {
         let directory = storeDirectory
         return try await Task.detached(priority: .userInitiated) {
             let store = try HeartHistory(directory: directory)
@@ -534,8 +581,12 @@ final class Capture: NSObject, ObservableObject {
             let sleep = try store.sleepNights().first { belongsToDay($0.endOfWindow) }
             let recovery = try store.recoveryNights().first { belongsToDay($0.windowEnd) }
             let hrv = try store.hrvNights().first { belongsToDay($0.windowEnd) }?.milliseconds
+            let energy = try body.map {
+                try store.dayEnergy(in: day, body: $0, heartRate: profile, workouts: try store.savedWorkouts(),
+                                    nights: try store.sleepNights(), naps: try store.naps())
+            }.flatMap { $0.measuredMinutes > 0 ? $0 : nil }
             return DashboardHistory(heart: heart, strain: try store.dayStrain(in: day, profile: profile),
-                                    sleep: sleep, recovery: recovery, hrv: hrv)
+                                    sleep: sleep, recovery: recovery, hrv: hrv, energy: energy)
         }.value
     }
 
@@ -806,11 +857,6 @@ final class Capture: NSObject, ObservableObject {
         refreshMotionRecordings()
     }
 
-    func setKeepsRawMotion(_ enabled: Bool) {
-        keepsRawMotion = enabled
-        defaults.set(enabled, forKey: Self.keepMotionKey)
-    }
-
     func refreshMotionRecordings() {
         guard let archive = try? openMotionArchive() else { return }
         motionRecordings = ((try? archive.recordings()) ?? []).filter { $0.ended != nil }
@@ -849,35 +895,6 @@ final class Capture: NSObject, ObservableObject {
                 if !saved { self?.motionMessage = "The motion file couldn’t be prepared." }
             }
         }
-    }
-
-    func setRecordsWorkoutMotion(_ enabled: Bool) {
-        recordsWorkoutMotion = enabled
-        defaults.set(enabled, forKey: Self.workoutMotionKey)
-        updateMotionSampling(at: Date())
-    }
-
-    /// Seconds streamed today, counting a stream still running.
-    private func workoutStreamSeconds(at now: Date) -> TimeInterval {
-        let today = Self.dayKey(now)
-        let saved = defaults.string(forKey: Self.workoutStreamDayKey) == today ?
-            defaults.double(forKey: Self.workoutStreamSecondsKey) : 0
-        return saved + (workoutStreamStarted.map { now.timeIntervalSince(max($0, Calendar.current.startOfDay(for: now))) } ?? 0)
-    }
-
-    private func endWorkoutStream(at now: Date, pause: Bool) {
-        let total = workoutStreamSeconds(at: now)
-        defaults.set(Self.dayKey(now), forKey: Self.workoutStreamDayKey)
-        defaults.set(total, forKey: Self.workoutStreamSecondsKey)
-        workoutStreamStarted = nil
-        streamingWorkoutMotion = false
-        // After four hours or a low strap battery, wait before trying again.
-        if pause { workoutStreamPausedUntil = now.addingTimeInterval(1800) }
-    }
-
-    private static func dayKey(_ time: Date) -> String {
-        let parts = Calendar.current.dateComponents([.year, .month, .day], from: time)
-        return "\(parts.year ?? 0)-\(parts.month ?? 0)-\(parts.day ?? 0)"
     }
 
     /// A random code that stays the same, so every export from this phone is one person.
@@ -933,17 +950,17 @@ final class Capture: NSObject, ObservableObject {
     }
 
     private func archiveMotion(_ frame: [UInt8], received: Date) {
-        guard keepsRawMotion || motionRecording != nil, acceptsLiveSamples, let strap else { return }
+        guard acceptsLiveSamples, let strap else { return }
         do {
             let isNew = try openMotionArchive().save(frame, strap: strap.identifier, received: received)
-            if isNew, frame[4] == 0x2b, motionRecording != nil || workoutStreamStarted != nil {
+            if isNew, frame[4] == 0x2b, motionRecording != nil || steadyMotionStarted != nil {
                 lastFullMotionAt = received
                 motionRecording?.packets += 1
             }
         } catch { motionMessage = "Some raw motion couldn’t be saved. Check the iPhone’s free space." }
     }
 
-    /// A labelled recording or a workout replaces the short bursts with a nonstop stream.
+    /// A labelled recording, a workout or a moving wrist replaces the short checks with a nonstop stream.
     private func continueStream(since started: Date, at now: Date, finish: (String) -> Void) {
         let ready = (linkOpenedAt.map { now.timeIntervalSince($0) >= 20 } ?? false) &&
             (motionRetryAfter.map { now >= $0 } ?? true)
@@ -976,9 +993,24 @@ final class Capture: NSObject, ObservableObject {
         }
     }
 
+    private func endSteadyMotion() {
+        steadyMotionStarted = nil
+        streamingMotion = false
+    }
+
     private func updateMotionSampling(at now: Date) {
-        guard collectionEnabled, !closing, action == nil, backfill == nil,
+        guard collectionEnabled, !closing, leaving == nil, action == nil, backfill == nil,
               pendingHistoryWrite == nil else { return }
+        guard InstallExpiry.motionAllowed(expires: InstallExpiry.installed, at: now) else {
+            // An app that is about to stop opening couldn't turn motion off later.
+            finishMotionRecording("Recording stopped because this copy of HaRVest is about to expire.")
+            endSteadyMotion()
+            rawSampleDeadline?.cancel()
+            flushCompactMotion()
+            rawSampling = false
+            if motionMayBeOn { sendMotionOff() }
+            return
+        }
         if let motionRecording {
             continueStream(since: motionRecording.started, at: now) { [weak self] in self?.finishMotionRecording($0) }
             return
@@ -986,58 +1018,64 @@ final class Capture: NSObject, ObservableObject {
         let resting = workoutLog.profile?.restingBPM ??
             recoveryProfile.map { Int($0.restingHeartRateBaseline.rounded()) } ?? 60
         workoutCapture.note(bpm: bpm, restingBPM: resting, at: now)
-        let captureAllowed = recordsWorkoutMotion && keepsRawMotion && (workoutStreamPausedUntil.map { now >= $0 } ?? true)
-        if workoutCapture.wanted(enabled: captureAllowed, workoutActive: workoutLog.active != nil, battery: battery,
-                                 streamedToday: workoutStreamSeconds(at: now), at: now) {
-            if workoutStreamStarted == nil {
-                workoutStreamStarted = now
-                streamingWorkoutMotion = true
+        let night = isOvernight(now)
+        let yielding = motionYieldsUntil.map { now < $0 } ?? false
+        if !yielding, workoutCapture.wanted(daytime: !night, workoutActive: workoutLog.active != nil, battery: battery, at: now) {
+            if steadyMotionStarted == nil {
+                steadyMotionStarted = now
+                streamingMotion = true
                 lastFullMotionAt = nil
-                motionRequestedAt = nil
+                // A check that found movement simply keeps going.
+                motionRequestedAt = rawSampling && motionCommand == .rawMotion ? now : nil
             }
-            continueStream(since: workoutStreamStarted ?? now, at: now) { [weak self] _ in
-                self?.endWorkoutStream(at: now, pause: true)
-            }
-            if workoutStreamStarted != nil { return }
-        } else if workoutStreamStarted != nil {
+            // Only a labelled recording has a time limit.
+            continueStream(since: now, at: now) { [weak self] _ in self?.endSteadyMotion() }
+            if steadyMotionStarted != nil { return }
+        } else if steadyMotionStarted != nil {
             // The normal rules below then see an overlong burst and end it.
-            endWorkoutStream(at: now, pause: false)
+            endSteadyMotion()
         }
         let minute = Int(now.timeIntervalSince1970 / 60)
-        let night = isOvernight(now)
-        let sleepBurst = sleepMotionEnabled && night
+        let sleepBurst = night
         let opticalBurst = opticalSamplingEnabled && minute.isMultiple(of: 5)
         let exertion = workoutLog.automaticWorkoutsEnabled && (bpm ?? 0) >= resting + 27
         // Keep overnight collection first. Daytime uses short resting probes
         // for naps and looks more often only once pulse suggests exertion.
-        let daytimeBurst = !night && (exertion || (sleepMotionEnabled && minute.isMultiple(of: 3)))
+        let checking = !night && (battery.map { $0 > WorkoutMotionCapture.lowBattery } ?? true)
+        // Counted from the last start as well, so a rejected check isn't repeated straight away.
+        let checkDue = [motionStoppedAt, rawStartedAt].compactMap { $0 }
+            .allSatisfy { now.timeIntervalSince($0) >= WorkoutMotionCapture.checkEvery }
+        let daytimeBurst = !night && (checking || exertion || minute.isMultiple(of: 3))
         let recentCoverage = heartSeconds.filter { $0 / 60 == minute - 1 }.count
         let canBoost = night && (vendorBattery ?? 0) >= 30 && motionTimeouts == 0
         let sparseMotion = sleepBurst && lastRawMinute == minute - 1 && rawMotionReadings < 4
         let boost = canBoost && (recentCoverage < 20 || sparseMotion)
         let linkSettled = linkOpenedAt.map { now.timeIntervalSince($0) >= 20 } ?? false
         let outOfCooldown = motionRetryAfter.map { now >= $0 } ?? true
-        let allowed = (sleepBurst || opticalBurst || boost || daytimeBurst) && linkSettled && outOfCooldown &&
+        let allowed = !yielding && (sleepBurst || opticalBurst || boost || daytimeBurst) && linkSettled && outOfCooldown &&
             (battery.map { $0 > 15 } ?? true)
         if rawSampling {
             let duration = now.timeIntervalSince(rawStartedAt ?? .distantPast)
             let currentCoverage = heartSeconds.filter { $0 / 60 == minute }.count
-            let enough = currentCoverage >= 22 && (!sleepMotionEnabled || rawMotionReadings >= 6)
+            let enough = currentCoverage >= 22 && rawMotionReadings >= 6
             let limit = canBoost ? rawBurstLimit : min(rawBurstLimit, 6)
-            if !allowed || duration >= limit || (duration >= 4 && enough) {
+            if !allowed || duration >= limit || (duration >= 4 && enough) ||
+                (checking && rawMotionReadings >= WorkoutMotionCapture.checkReadings) {
                 flushCompactMotion()
                 flushLiveSamples()
                 if motionCommand == .compactMotion && rawMotionReadings == 0 {
                     compactMotionRetryAfter = now.addingTimeInterval(900)
                 }
                 rawSampling = false
+                motionStoppedAt = now
                 rawSampleDeadline?.cancel()
                 rearmHeartAfterMotion = motionCommand == .rawMotion &&
                     (lastVendorHeart.map { now.timeIntervalSince($0) >= 4 } ?? true)
                 send(motionCommand)
             }
-        } else if allowed && lastRawMinute != minute && now.timeIntervalSince1970.truncatingRemainder(dividingBy: 60) < 40 {
-            let useCompact = !night && exertion && (compactMotionRetryAfter.map { now >= $0 } ?? true)
+        } else if allowed && (checking ? checkDue :
+                              lastRawMinute != minute && now.timeIntervalSince1970.truncatingRemainder(dividingBy: 60) < 40) {
+            let useCompact = !night && !checking && exertion && (compactMotionRetryAfter.map { now >= $0 } ?? true)
             motionCommand = useCompact ? .compactMotion : .rawMotion
             rawSampling = true
             rawStartedAt = now
@@ -1055,7 +1093,6 @@ final class Capture: NSObject, ObservableObject {
 
     private func saveMotion(_ frame: [UInt8]) {
         guard acceptsLiveSamples, (rawSampling && motionCommand == .rawMotion) || !collectionEnabled,
-              sleepMotionEnabled || workoutLog.automaticWorkoutsEnabled,
               let movement = StrapMovement(frame: frame) else { return }
         let received = Date()
         let observed = StrapClock.observed(StrapClock.timestamp(frame, at: 11), received: received) ?? received
@@ -1090,6 +1127,7 @@ final class Capture: NSObject, ObservableObject {
 
     private func queueMovement(_ movement: StrapMovement, at observed: Date) {
         rawMotionReadings += 1
+        workoutCapture.note(activity: movement.activity, at: Date())
         var pattern: MotionPattern?
         let strenuous = (bpm ?? 0) >= (workoutLog.profile?.restingBPM ?? 60) + 27
         if workoutLog.automaticWorkoutsEnabled && strenuous {
@@ -1164,6 +1202,10 @@ final class Capture: NSObject, ObservableObject {
             return
         }
         if motionRecording != nil { scheduleBackfill(after: 60); return }
+        if steadyMotionStarted != nil {
+            guard workoutLog.active == nil else { scheduleBackfill(after: 300); return }
+            motionYieldsUntil = now.addingTimeInterval(10)
+        }
         guard action == nil, pendingHistoryWrite == nil, !rawSampling else {
             scheduleBackfill(after: 2)
             return
@@ -1381,6 +1423,10 @@ final class Capture: NSObject, ObservableObject {
         action = command
         if command == .live, payload == [1] { lastLiveRequest = Date() }
         sequence &+= 1
+        if command == .rawMotion {
+            motionStream.wrote(on: payload == [1])
+            defaults.set(motionStream.mayBeOn, forKey: Self.motionOnKey)
+        }
         strap.writeValue(StrapFrames.command(command.rawValue, sequence: sequence, payload: payload),
                          for: writer, type: .withResponse)
         let sequence = self.sequence
@@ -1424,7 +1470,7 @@ final class Capture: NSObject, ObservableObject {
     }
 
     private var acceptsLiveSamples: Bool {
-        guard let strap, !paused, !closing else { return false }
+        guard let strap, !paused, !closing, leaving == nil else { return false }
         // Restored subscriptions can deliver data before the normal setup
         // handshake finishes. Only an already paired strap can use this path.
         return collectionEnabled || (strap.identifier == pairedID && strap.state == .connected)
@@ -1574,6 +1620,7 @@ final class Capture: NSObject, ObservableObject {
         responseDecoder = StrapFrames()
         collectionEnabled = false
         discoveringGATT = false
+        endSteadyMotion()
         rawSampling = false
         motionCommand = .rawMotion
         compactMotionSecond = nil
@@ -1659,7 +1706,8 @@ final class Capture: NSObject, ObservableObject {
     }
 
     private func sendNextAlarmCommand() {
-        guard alarmBusy, collectionEnabled, !closing, !rawSampling || motionRecording != nil, backfill == nil,
+        guard alarmBusy, collectionEnabled, !closing, backfill == nil,
+              !rawSampling || motionRecording != nil || steadyMotionStarted != nil,
               pendingHistoryWrite == nil, writer != nil, action == nil,
               !queuedAlarmCommands.isEmpty else { return }
         let (command, payload) = queuedAlarmCommands.removeFirst()
@@ -1724,7 +1772,7 @@ final class Capture: NSObject, ObservableObject {
     private func requestBatteryIfIdle(at time: Date) {
         guard collectionEnabled, !closing, writer != nil, action == nil,
               backfill == nil, pendingHistoryWrite == nil,
-              !rawSampling || motionRecording != nil else { return }
+              !rawSampling || motionRecording != nil || steadyMotionStarted != nil else { return }
         let minimumInterval: TimeInterval = pendingBatteryRefresh ? 1 : 30
         guard vendorBatteryRequestedAt.map({ time.timeIntervalSince($0) >= minimumInterval }) ?? true else { return }
         pendingBatteryRefresh = false
@@ -1864,7 +1912,7 @@ extension Capture: CBCentralManagerDelegate, CBPeripheralDelegate {
                     if presentationActive { resumePendingReconnect(to: strap, scheduleCheck: true) }
                 }
             }
-            else if paused { status = "Collection paused" }
+            else if paused { status = "Strap disconnected" }
             else if (pairedID ?? candidateID) != nil { reconnect() }
             else { status = "Ready to pair a strap" }
         case .poweredOff: status = "Bluetooth is off"
@@ -1996,8 +2044,17 @@ extension Capture: CBCentralManagerDelegate, CBPeripheralDelegate {
             sendNextAlarmCommand()
             if pendingBatteryRefresh { requestBatteryIfIdle(at: Date()) }
         }
+        if completed == .rawMotion {
+            motionStream.answered(accepted: error == nil)
+            defaults.set(motionStream.mayBeOn, forKey: Self.motionOnKey)
+        }
         if closing {
             finishClosing(on: peripheral)
+        } else if let leaving {
+            if completed == .compactMotion, error == nil { defaults.removeObject(forKey: Self.compactMotionCleanupKey) }
+            if !motionMayBeOn { finishLeaving(leaving) }
+            else if error != nil { close(reason: "The strap didn’t turn motion off. Trying again.") }
+            else { sendMotionOff() }
         } else if completed.belongsToAlarm {
             alarmWriteCompleted(completed, error: error)
         } else if completed == .historyRange {

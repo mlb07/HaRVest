@@ -47,6 +47,12 @@ final class BluetoothLifecycle: UIResponder, UIApplicationDelegate {
     }
     #endif
 
+    func applicationWillTerminate(_ application: UIApplication) {
+        capture.prepareToExit()
+        // Give Bluetooth a moment to pass the request on before the app ends.
+        Thread.sleep(forTimeInterval: 0.5)
+    }
+
     func applicationProtectedDataWillBecomeUnavailable(_ application: UIApplication) {
         capture.setProtectedDataUnavailable(true)
         capture.flushLiveSamples()
@@ -134,6 +140,7 @@ struct HomeTabs: View {
                 NavigationLink { RecoveryChangesScreen(capture: capture) } label: {
                     Label("What changed?", systemImage: "chart.xyaxis.line")
                 }
+                NavigationLink { CaloriesScreen(log: capture.workoutLog) } label: { Label("Calories", systemImage: "flame") }
                 NavigationLink { JournalScreen(capture: capture) } label: { Label("Journal", systemImage: "book.closed") }
             }
             Section("Overnight and vitals") {
@@ -155,10 +162,12 @@ struct HomeTabs: View {
 
     private var strap: some View {
         List {
+            if capture.leaving != nil { Section { LeavingNotice(capture: capture) } }
             Section("App data") {
                 if let profile = capture.recoveryProfile {
                     NavigationLink("Imported history") { ImportedHistoryScreen(profile: profile) }
                 }
+                NavigationLink("Body details") { BodyDetailsScreen(log: capture.workoutLog) }
                 NavigationLink("Backups") { BackupScreen(backup: capture.backup) }
                 #if os(iOS)
                 LockScreenStatusRow(capture: capture, status: capture.lockScreenStatus)
@@ -211,17 +220,14 @@ struct HomeTabs: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("Collection") {
-                    Toggle("Sleep and nap motion", isOn: Binding(
-                        get: { capture.sleepMotionEnabled }, set: { capture.setSleepMotion($0) }
-                    ))
-                    Text("Samples wrist movement in short bursts for sleep estimates. Pauses when the strap battery is low.")
-                        .font(.footnote).foregroundStyle(.secondary)
                     NavigationLink("Motion recording") { MotionRecordingScreen(capture: capture) }
-                    Button(capture.paused ? "Resume collection" : "Pause collection") {
-                        if capture.paused { capture.resume() }
+                    Button(capture.paused || capture.leaving == .pause ? "Reconnect strap" : "Disconnect strap") {
+                        if capture.paused || capture.leaving == .pause { capture.resume() }
                         else { capture.pause() }
                     }
-                    Button("Forget strap", role: .destructive) { capture.forget() }
+                    Button("Forget strap", role: .destructive) { capture.forget() }.disabled(capture.leaving == .forget)
+                    Text("Disconnect before you go back to another strap app. HaRVest turns motion off first.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             } else {
                 Section("Nearby") {

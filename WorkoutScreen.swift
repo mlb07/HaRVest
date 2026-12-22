@@ -194,6 +194,7 @@ private struct WorkoutMetricsRows: View {
             LabeledContent("Average heart rate", value: heartRate(summary?.averageBPM))
             LabeledContent("Peak heart rate", value: heartRate(summary?.peakBPM))
             LabeledContent("Time with heart readings", value: summary.map { workoutDuration($0.measuredSeconds) } ?? "—")
+            LabeledContent("Active calories estimate", value: summary?.activeCalories.map(CalorieText.whole) ?? "—")
             LabeledContent("Cardio strain estimate", value: summary?.strain.map(WorkoutStrain.text) ?? "—")
             if let summary, workout.heartRateProfile != nil {
                 ForEach(1...5, id: \.self) { zone in
@@ -213,7 +214,7 @@ private struct WorkoutMetricsRows: View {
     private func heartRate(_ bpm: Int?) -> String { bpm.map { "\($0) bpm" } ?? "—" }
 }
 
-private struct WorkoutHeartRateSettings: View {
+struct WorkoutHeartRateSettings: View {
     @ObservedObject var log: WorkoutLog
     @State private var resting = ""
     @State private var maximum = ""

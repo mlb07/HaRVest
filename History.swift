@@ -947,6 +947,11 @@ final class HeartHistory {
         }
     }
 
+    /// How far the strap turned between the seconds it stored itself.
+    func orientationChanges(in window: DateInterval) throws -> [MotionReading] {
+        try storedMovement(in: window, excluding: [])
+    }
+
     private func storedMovement(in window: DateInterval, excluding live: [MotionReading]) throws -> [MotionReading] {
         let query = try Self.prepare(db, """
             SELECT strap, observed, x, y, z FROM strap_motion

@@ -115,6 +115,8 @@ struct WorkoutSummary {
     let strain: Double?
     let route: WorkoutRoute?
     let zoneSeconds: [TimeInterval]
+    /// Estimated calories above rest. Needs body details.
+    var activeCalories: Double?
 
     init(samples: [WorkoutHeartSample], profile: WorkoutHeartRateProfile?, end: Date, route: WorkoutRoute? = nil) {
         self.route = route
@@ -180,6 +182,8 @@ final class WorkoutLog: ObservableObject {
     @Published private(set) var automaticWorkoutsEnabled: Bool
     @Published private(set) var dayStrain: [DayStrain] = []
     @Published private(set) var cycleStrain: [DayStrain] = []
+    @Published private(set) var body: BodyProfile?
+    @Published private(set) var dayEnergy: [DayEnergy] = []
     var displayedStrain: [DayStrain] { cycleStrain.isEmpty ? dayStrain : cycleStrain }
     #if os(iOS)
     @Published private(set) var phoneMotionEnabled = PhoneMotion.authorized
@@ -197,6 +201,8 @@ final class WorkoutLog: ObservableObject {
     private var lastActivityReview: Date?
     private var lastStrainReview: Date?
     private var lastHistoryReview: Date?
+    private var loadedBody = false
+    private var needsAllEnergy = true
     private var presentingActivity = false
     private var reviewingActivity = false
     private static let restingKey = "rideRestingHeartRate"
@@ -231,6 +237,28 @@ final class WorkoutLog: ObservableObject {
         reviewActivity(presenting: true)
     }
 
+    func saveBody(_ body: BodyProfile) {
+        do {
+            try storage().saveAppRecord(body, key: HeartHistory.bodyKey)
+            self.body = body
+            loadedBody = true
+            needsAllEnergy = true
+            lastStrainReview = nil
+            error = nil
+            reviewActivity(presenting: true)
+        } catch {
+            self.error = "Your body details couldn’t be saved. Try again."
+        }
+    }
+
+    private func loadBody() {
+        guard !loadedBody, let store = try? storage() else { return }
+        do {
+            body = try store.appRecord(BodyProfile.self, key: HeartHistory.bodyKey)
+            loadedBody = true
+        } catch { return }
+    }
+
     func setAutomaticWorkouts(_ enabled: Bool) {
         automaticWorkoutsEnabled = enabled
         defaults.set(enabled, forKey: Self.automaticKey)
@@ -254,6 +282,7 @@ final class WorkoutLog: ObservableObject {
 
     func reviewActivity(presenting: Bool, at now: Date = Date()) {
         presentingActivity = presenting
+        loadBody()
         let today = Calendar.current.startOfDay(for: now)
         let updateStrain = presenting && now.timeIntervalSince(lastStrainReview ?? .distantPast) >= 60
         let detect = automaticWorkoutsEnabled &&
@@ -268,20 +297,23 @@ final class WorkoutLog: ObservableObject {
         let previousCycleStart = cycleStrain.first?.day
         let refreshHistory = lastStrainReview == nil || dayStrain.first?.day != today ||
             now.timeIntervalSince(lastHistoryReview ?? .distantPast) >= 3600
+        // Older days are worked out once, then only the last two, as late strap history can still fill them.
+        let energyDays = needsAllEnergy || dayEnergy.first.map { $0.day != today } ?? true ? 14 : (refreshHistory ? 2 : 1)
+        let body = self.body
         #if os(iOS)
         if detect, PhoneMotion.authorized {
             phoneMotion.query(start: start, end: now) { [weak self] evidence in
                 self?.runReview(.init(now: now, start: start, profile: profile, detect: detect,
                                       updateStrain: updateStrain, refreshHistory: refreshHistory,
                                       previousDays: previousDays, previousCycleStart: previousCycleStart,
-                                       presenting: presenting), corroboration: evidence)
+                                      presenting: presenting, body: body, energyDays: energyDays), corroboration: evidence)
             }
             return
         }
         #endif
         runReview(.init(now: now, start: start, profile: profile, detect: detect, updateStrain: updateStrain,
                         refreshHistory: refreshHistory, previousDays: previousDays, previousCycleStart: previousCycleStart,
-                                       presenting: presenting),
+                        presenting: presenting, body: body, energyDays: energyDays),
                   corroboration: [])
     }
 
@@ -295,6 +327,8 @@ final class WorkoutLog: ObservableObject {
         let previousDays: [DayStrain]
         let previousCycleStart: Date?
         let presenting: Bool
+        let body: BodyProfile?
+        let energyDays: Int
     }
 
     private func runReview(_ review: Review, corroboration: [PhoneWorkoutEvidence]) {
@@ -324,12 +358,16 @@ final class WorkoutLog: ObservableObject {
                 if review.updateStrain, startedCycle, !review.refreshHistory, let existing = cycles, !existing.isEmpty {
                     cycles = try store.cycleStrain(now: review.now, profile: review.profile, count: 8)
                 }
-                return (strain, cycles, startedCycle)
+                // Strain and workouts are kept even when the calorie estimate fails.
+                let energy = review.updateStrain ? review.body.flatMap { body in
+                    try? store.dayEnergy(now: review.now, body: body, heartRate: review.profile, count: review.energyDays)
+                } : nil
+                return (strain, cycles, startedCycle, energy)
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.reviewingActivity = false
-                if case let .success((strain, cycles, startedCycle)) = result {
+                if case let .success((strain, cycles, startedCycle, energy)) = result {
                     if review.detect { self.lastActivityReview = review.now }
                     if review.updateStrain, self.profile == review.profile, let strain {
                         let days = review.refreshHistory ? strain : strain + review.previousDays
@@ -341,6 +379,13 @@ final class WorkoutLog: ObservableObject {
                         }
                         self.lastStrainReview = review.now
                         if review.refreshHistory { self.lastHistoryReview = review.now }
+                    }
+                    if let energy, self.profile == review.profile, self.body == review.body {
+                        let renewed = Set(energy.map(\.day))
+                        let days = review.energyDays >= 14 ? energy :
+                            energy + self.dayEnergy.filter { !renewed.contains($0.day) }
+                        if self.dayEnergy != days { self.dayEnergy = days }
+                        self.needsAllEnergy = false
                     }
                     if (review.presenting || self.presentingActivity) && review.detect { self.refresh(at: review.now) }
                 } else {
@@ -428,7 +473,14 @@ final class WorkoutLog: ObservableObject {
         let samples = try store.workoutHeartSamples(in: DateInterval(start: workout.start, end: end), merged: workout.end != nil)
         let route = workout.recordsRoute ? WorkoutRoute(fixes: try store.workoutGPS(for: workout, before: end),
                                                         kind: workout.activity.kind) : nil
-        return WorkoutSummary(samples: samples, profile: workout.heartRateProfile, end: end, route: route)
+        var summary = WorkoutSummary(samples: samples, profile: workout.heartRateProfile, end: end, route: route)
+        loadBody()
+        if let body, end > workout.start {
+            summary.activeCalories = try? store.dayEnergy(
+                in: DateInterval(start: workout.start, end: end), body: body, heartRate: profile ?? workout.heartRateProfile,
+                workouts: [workout], nights: [], naps: []).workouts[workout.id]
+        }
+        return summary
     }
 
     func saveCompletedWorkout(_ activity: WorkoutActivity, in interval: DateInterval) throws {

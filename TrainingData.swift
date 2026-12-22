@@ -1,15 +1,21 @@
 import Foundation
 
-/// Decides when to stream nonstop motion for training data: while a workout runs
-/// in HaRVest, or once the pulse has been raised for three of the last four minutes.
-/// A raised pulse keeps the stream going until five quiet minutes pass.
+/// Decides when the strap streams nonstop motion: in workouts, while the wrist moves, and while the pulse
+/// stays raised. After a still minute it stops, and short checks look for the next movement: every
+/// 30 seconds by day and every minute at night.
 struct WorkoutMotionCapture {
-    static let dailyLimit: TimeInterval = 3 * 3600
     static let lowBattery = 20
     static let exertionAboveResting = 27
+    /// A strap lying still reads about 0.004.
+    static let movement = 0.02
+    static let stillness: TimeInterval = 60
+    static let checkEvery: TimeInterval = 30
+    static let checkReadings = 4
 
     private(set) var exertedMinutes: [Int] = []
     private(set) var streaming = false
+    private(set) var lastMoved: Date?
+    private(set) var lastReading: Date?
 
     /// Called with each new pulse reading.
     mutating func note(bpm: Int?, restingBPM: Int, at now: Date) {
@@ -20,13 +26,20 @@ struct WorkoutMotionCapture {
         exertedMinutes.removeAll { $0 < minute - 10 }
     }
 
-    mutating func wanted(enabled: Bool, workoutActive: Bool, battery: Int?, streamedToday: TimeInterval,
-                         at now: Date) -> Bool {
+    /// Called with each live motion reading.
+    mutating func note(activity: Double, at now: Date) {
+        lastReading = now
+        if activity >= Self.movement { lastMoved = now }
+    }
+
+    mutating func wanted(daytime: Bool, workoutActive: Bool, battery: Int?, at now: Date) -> Bool {
         let minute = Self.minute(now)
-        let allowed = enabled && (battery.map { $0 > Self.lowBattery } ?? true) && streamedToday < Self.dailyLimit
-        if !allowed {
+        if let battery, battery <= Self.lowBattery {
             streaming = false
-        } else if workoutActive {
+        } else if workoutActive || isWithin(Self.stillness, of: lastMoved, at: now) {
+            streaming = true
+        } else if daytime, !isWithin(2 * Self.stillness, of: lastReading, at: now) {
+            // Without readings nobody knows the wrist is still, so record rather than miss something.
             streaming = true
         } else if streaming {
             streaming = (exertedMinutes.last.map { minute - $0 <= 5 } ?? false)
@@ -34,6 +47,10 @@ struct WorkoutMotionCapture {
             streaming = exertedMinutes.filter { $0 >= minute - 3 }.count >= 3
         }
         return streaming
+    }
+
+    private func isWithin(_ limit: TimeInterval, of time: Date?, at now: Date) -> Bool {
+        time.map { now.timeIntervalSince($0) < limit } ?? false
     }
 
     private static func minute(_ time: Date) -> Int { Int(floor(time.timeIntervalSince1970 / 60)) }
@@ -146,7 +163,8 @@ enum TrainingExport {
                       restingBPM: Int, wear: WearSettings = .init(), calendar: Calendar = .current) throws -> Summary {
         try? FileManager.default.removeItem(at: root)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let all = labels(workouts: try heart.savedWorkouts(), recordings: try archive.recordings())
+        let recordings = try archive.recordings()
+        let all = labels(workouts: try heart.savedWorkouts(), recordings: recordings)
         var days: [Date] = []
         for item in all {
             var day = calendar.startOfDay(for: item.start)
@@ -182,6 +200,10 @@ enum TrainingExport {
             try write(["t,bpm"] + pulse.map { "\(format($0.time.timeIntervalSince1970)),\($0.bpm)" },
                       to: folder.appendingPathComponent("hr.csv"))
             try write(["\(restingBPM)"], to: folder.appendingPathComponent("rest_hr.txt"))
+            let walked = recordings.filter { $0.started < day.end && ($0.ended ?? .distantPast) > day.start }
+            try write(["start,end,kind,strap_wrist,counted_steps"] + walked.sorted { $0.started < $1.started }.map {
+                "\(format($0.started.timeIntervalSince1970)),\(format(($0.ended ?? $0.started).timeIntervalSince1970)),\($0.kind.rawValue),\($0.wrist),\($0.countedSteps.map(String.init) ?? "")"
+            }, to: folder.appendingPathComponent("steps.csv"))
             let named = all.filter { $0.end > day.start && $0.start < day.end }
             try write(["start,end,name,class,source,strap_arm"] + named.map {
                 "\(format($0.start.timeIntervalSince1970)),\(format($0.end.timeIntervalSince1970)),\(csv($0.name)),\($0.label ?? ""),\($0.source),\($0.activity.flatMap(wear.strapArm) ?? "")"
@@ -198,12 +220,14 @@ enum TrainingExport {
             "",
             "One folder per day, named <participant>_<date>:",
             "accel.csv  t,x,y,z: every motion sample HaRVest kept, in g, t in Unix seconds on the strap clock.",
-            "           Short bursts most of the day, nonstop during workouts when \"Record workouts in full\" is on.",
+            "           Nonstop in workouts and while the wrist moves. While it is still, or the strap battery is low,",
+            "           only short checks. A gap usually means no movement.",
             "labels.csv start,end,class: workouts the wearer logged or confirmed, and labelled motion recordings.",
             "           Sports the model has no name for (baseball, pickleball, tennis, golf) are \"sports\".",
             "           Arms-only recordings are \"none\". Unlabelled time is not rest.",
             "hr.csv     t,bpm: one pulse reading a second.",
             "rest_hr.txt resting pulse in bpm.",
+            "steps.csv  start,end,kind,strap_wrist,counted_steps: motion recordings and the steps the wearer counted.",
             "workouts.csv: the same intervals with HaRVest's own names, including ones with no class.",
             "           strap_arm is what the strap's arm does there: playing or other, or lead or trail in golf and boxing.",
             "wear.csv   the strap's wrist and the wearer's side in each sport, as set when this was exported.",
