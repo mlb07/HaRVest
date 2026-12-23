@@ -9,10 +9,10 @@ Motion records by itself while you move and during workouts, and rests when you 
 ## Install
 
 1. Open `Harvest.xcodeproj` in Xcode and choose your signing team.
-2. Set your own app ID as `HARVEST_APP_ID` in a file named `Local.xcconfig`. Git ignores it.
+2. Set your own app ID as `HARVEST_APP_ID` in a file named `Local.xcconfig`, next to `Harvest.xcodeproj`. Git ignores it.
 3. Run the app on an iPhone with iOS 17 or later, then pair your strap in the Device tab.
 
-Recovery scores need a baseline from at least 60 nights of your own exported history. With Python and NumPy installed, run `python3 prepare_recovery.py --help`. Keep the export and the profile it creates private.
+Recovery scores need a baseline from at least 60 nights of your own exported history. With Python and NumPy installed, run `python3 scripts/prepare_recovery.py --help`. Keep the export and the profile it creates private.
 
 ## Good to know
 

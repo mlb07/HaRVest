@@ -2,7 +2,7 @@ PRODUCT_NAME = Harvest
 HARVEST_APP_ID = local.harvest.app
 PRODUCT_BUNDLE_IDENTIFIER = $(HARVEST_APP_ID)
 GENERATE_INFOPLIST_FILE = YES
-INFOPLIST_FILE = Info.plist
+INFOPLIST_FILE = Config/Info.plist
 INFOPLIST_KEY_CFBundleDisplayName = HaRVest
 INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = Connect to your 4.0 strap and save heart rate, beat intervals, and movement on this device.
 INFOPLIST_KEY_UILaunchScreen_Generation = YES
@@ -16,4 +16,4 @@ CURRENT_PROJECT_VERSION = 26
 HARVEST_HEALTHKIT_ENABLED = NO
 CODE_SIGN_ENTITLEMENTS = $(HARVEST_APP_ENTITLEMENTS)
 // Your own signing and app ID settings. Git ignores this file.
-#include? "Local.xcconfig"
+#include? "../Local.xcconfig"
