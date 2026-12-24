@@ -186,6 +186,14 @@ struct SleepScreen: View {
                     Text("Sleep stages are estimated from wrist motion and heart rate.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+                Section("Breathing") {
+                    LabeledContent("Breathing rate", value: detail.breathingRate.map { String(format: "%.1f a minute", $0) } ?? "Not clear enough")
+                }
+                if let skin = capture.skinTemperatures.first(where: { $0.windowEnd == night.endOfWindow }) {
+                    Section("Skin temperature") {
+                        LabeledContent("Change", value: skinTemperatureLabel(skin))
+                    }
+                }
                 Section("Disturbances") {
                     LabeledContent("Estimated awakenings", value: "\(detail.disturbances)")
                     LabeledContent("Elevated sleeping pulse", value: detail.elevatedPulseMinutes.map(sleepDuration) ?? "Awaiting coverage")

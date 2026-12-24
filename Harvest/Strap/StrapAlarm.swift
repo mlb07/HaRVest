@@ -7,7 +7,7 @@ enum StrapAlarmPacket {
         return (0..<4).map { UInt8(truncatingIfNeeded: value >> ($0 * 8)) }
     }
 
-    static func clock(_ date: Date) -> [UInt8]? { seconds(date).map { $0 + [1] } }
+    static func clock(_ date: Date) -> [UInt8]? { seconds(date).map { $0 + [0, 0, 0, 0, 0] } }
     static func alarm(_ date: Date) -> [UInt8]? { seconds(date).map { [1] + $0 + [0, 0, 0, 0] } }
 
     static func confirms(_ expected: Date, frame: [UInt8]) -> Bool {

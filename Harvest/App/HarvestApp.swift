@@ -198,6 +198,7 @@ struct HomeTabs: View {
                     } else {
                         Text("Waiting for the strap’s battery reading").foregroundStyle(.secondary)
                     }
+                    NavigationLink("Battery chart") { BatteryScreen(capture: capture) }
                     Button(capture.refreshingBattery ? "Checking battery…" : "Refresh battery",
                            systemImage: "arrow.clockwise", action: capture.refreshBattery)
                         .disabled(!capture.connected || capture.refreshingBattery)

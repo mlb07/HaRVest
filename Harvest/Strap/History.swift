@@ -178,6 +178,10 @@ final class HeartHistory {
                 );
                 CREATE INDEX IF NOT EXISTS strap_connections_time ON strap_connections(observed DESC);
                 CREATE INDEX IF NOT EXISTS strap_connections_by_strap ON strap_connections(strap, observed DESC);
+                CREATE TABLE IF NOT EXISTS strap_battery (
+                    strap TEXT NOT NULL, observed REAL NOT NULL, percent INTEGER NOT NULL CHECK (percent BETWEEN 0 AND 100),
+                    PRIMARY KEY (strap, observed)
+                ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS strap_history (
                     strap TEXT NOT NULL, frame BLOB NOT NULL, observed REAL, bpm INTEGER,
                     rr_count INTEGER NOT NULL, rr_ms TEXT NOT NULL,
@@ -185,6 +189,17 @@ final class HeartHistory {
                 ) WITHOUT ROWID;
                 CREATE INDEX IF NOT EXISTS strap_history_observed ON strap_history(observed)
                     WHERE bpm IS NOT NULL;
+                CREATE TABLE IF NOT EXISTS straps (id INTEGER PRIMARY KEY, strap TEXT NOT NULL UNIQUE);
+                CREATE TABLE IF NOT EXISTS strap_records (
+                    observed REAL NOT NULL, strap INTEGER NOT NULL, checksum INTEGER NOT NULL,
+                    bpm INTEGER, rr_ms TEXT NOT NULL, axis BLOB,
+                    PRIMARY KEY (observed, strap)
+                ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS strap_record_packs (
+                    id INTEGER PRIMARY KEY, strap INTEGER NOT NULL, first REAL NOT NULL, last REAL NOT NULL,
+                    records BLOB NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS strap_record_packs_time ON strap_record_packs(last, first);
                 CREATE TABLE IF NOT EXISTS motion_readings (
                     observed REAL NOT NULL, activity REAL NOT NULL, impact REAL, rotation REAL, cadence REAL,
                     acceleration_change REAL
@@ -195,6 +210,10 @@ final class HeartHistory {
                     PRIMARY KEY (strap, observed)
                 ) WITHOUT ROWID;
                 CREATE INDEX IF NOT EXISTS strap_motion_time ON strap_motion(observed);
+                CREATE TABLE IF NOT EXISTS skin_temperature (
+                    strap TEXT NOT NULL, minute INTEGER NOT NULL, total REAL NOT NULL, samples INTEGER NOT NULL,
+                    PRIMARY KEY (strap, minute)
+                ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS strap_r10_counters (
                     strap TEXT NOT NULL, device_observed REAL NOT NULL, frame_sequence INTEGER NOT NULL,
                     observed REAL NOT NULL, raw_counter INTEGER NOT NULL,
@@ -256,13 +275,27 @@ final class HeartHistory {
             try Self.migrate(opened)
             try Self.execute(opened, """
                 CREATE INDEX IF NOT EXISTS readings_device_observed ON readings(device_observed);
-                CREATE VIEW IF NOT EXISTS merged_heart_readings AS
+                """)
+            // The strap measures every 0.96 s. A stored record within half a second of a
+            // live one is the same moment, and using both would count its beats twice.
+            try Self.replaceView("merged_heart_readings", in: opened, with: """
+                CREATE VIEW merged_heart_readings AS
                     SELECT observed, bpm, rr_count, rr_ms, device_observed FROM readings
                     UNION ALL
                     SELECT observed, bpm, rr_count, rr_ms, observed FROM strap_history AS stored
                     WHERE bpm IS NOT NULL AND NOT EXISTS (
-                        SELECT 1 FROM readings AS live WHERE live.device_observed = stored.observed
-                    );
+                        SELECT 1 FROM readings AS live
+                        WHERE live.device_observed BETWEEN stored.observed - 0.5 AND stored.observed + 0.5
+                    )
+                    UNION ALL
+                    SELECT observed, bpm,
+                           CASE rr_ms WHEN '' THEN 0 ELSE 1 + length(rr_ms) - length(replace(rr_ms, ',', '')) END,
+                           rr_ms, observed
+                    FROM strap_records AS stored
+                    WHERE bpm IS NOT NULL AND NOT EXISTS (
+                        SELECT 1 FROM readings AS live
+                        WHERE live.device_observed BETWEEN stored.observed - 0.5 AND stored.observed + 0.5
+                    )
                 """)
             #if os(iOS)
             try Self.protectStoreFiles(in: directory)
@@ -373,6 +406,39 @@ final class HeartHistory {
         guard sqlite3_step(query) == SQLITE_DONE else { throw Self.error(db) }
     }
 
+    /// Keeps every change in level, and an unchanged level every ten minutes at most.
+    func saveBattery(_ reading: StrapBatteryReading, strap: UUID) throws {
+        let query = try Self.prepare(db, """
+            INSERT OR REPLACE INTO strap_battery (strap, observed, percent) SELECT ?1, ?2, ?3
+            WHERE NOT EXISTS (SELECT 1 FROM (
+                SELECT observed, percent FROM strap_battery WHERE strap = ?1 AND observed <= ?2 ORDER BY observed DESC LIMIT 1
+            ) WHERE percent = ?3 AND observed > ?2 - 600)
+            """)
+        defer { sqlite3_finalize(query) }
+        sqlite3_bind_text(query, 1, strap.uuidString, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        sqlite3_bind_double(query, 2, reading.checkedAt.timeIntervalSince1970)
+        sqlite3_bind_int(query, 3, Int32(reading.percent))
+        guard sqlite3_step(query) == SQLITE_DONE else { throw Self.error(db) }
+    }
+
+    func batteryReadings(for strap: UUID, since start: Date) throws -> [StrapBatteryReading] {
+        let query = try Self.prepare(db, """
+            SELECT observed, percent FROM strap_battery WHERE strap = ? AND observed >= ? ORDER BY observed
+            """)
+        defer { sqlite3_finalize(query) }
+        sqlite3_bind_text(query, 1, strap.uuidString, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        sqlite3_bind_double(query, 2, start.timeIntervalSince1970)
+        var result: [StrapBatteryReading] = []
+        var step = sqlite3_step(query)
+        while step == SQLITE_ROW {
+            result.append(.init(percent: Int(sqlite3_column_int(query, 1)),
+                                checkedAt: Date(timeIntervalSince1970: sqlite3_column_double(query, 0))))
+            step = sqlite3_step(query)
+        }
+        guard step == SQLITE_DONE else { throw Self.error(db) }
+        return result
+    }
+
     #if os(iOS)
     private static func protectStoreFiles(in directory: URL) throws {
         for name in ["heart.sqlite", "heart.sqlite-wal", "heart.sqlite-shm", "heart.sqlite-journal"] {
@@ -407,56 +473,150 @@ final class HeartHistory {
         let packets = batch.frames + (batch.end.map { [$0] } ?? [])
         guard !packets.isEmpty else { return 0 }
         let insert = try Self.prepare(db, """
-            INSERT INTO strap_history (strap, frame, observed, bpm, rr_count, rr_ms)
-            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (strap, frame) DO NOTHING
+            INSERT INTO strap_records (observed, strap, checksum, bpm, rr_ms, axis)
+            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (observed, strap) DO NOTHING
             """)
         defer { sqlite3_finalize(insert) }
-        let motion = try Self.prepare(db, "INSERT OR IGNORE INTO strap_motion (strap, observed, x, y, z) VALUES (?, ?, ?, ?, ?)")
-        defer { sqlite3_finalize(motion) }
+        let saved = try Self.prepare(db, "SELECT checksum FROM strap_records WHERE observed = ? AND strap = ?")
+        defer { sqlite3_finalize(saved) }
+        let other = try Self.prepare(db, """
+            INSERT INTO strap_history (strap, frame, rr_count, rr_ms) VALUES (?, ?, 0, '') ON CONFLICT (strap, frame) DO NOTHING
+            """)
+        defer { sqlite3_finalize(other) }
+        let warmth = try Self.prepare(db, """
+            INSERT INTO skin_temperature (strap, minute, total, samples) VALUES (?, ?, ?, 1)
+            ON CONFLICT (strap, minute) DO UPDATE SET total = total + excluded.total, samples = samples + 1
+            """)
+        defer { sqlite3_finalize(warmth) }
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         try Self.execute(db, "BEGIN IMMEDIATE")
         do {
+            let number = try strapNumber(strap)
             var imported = 0
             var motionCount = 0
+            var new: [Int: [(time: Double, frame: Data)]] = [:]
+            /// Events, logs and records the app can't read are kept whole.
+            func keepWhole(_ packet: Data) throws {
+                sqlite3_bind_text(other, 1, strap.uuidString, -1, transient)
+                _ = packet.withUnsafeBytes { sqlite3_bind_blob(other, 2, $0.baseAddress, Int32($0.count), transient) }
+                guard sqlite3_step(other) == SQLITE_DONE else { throw Self.error(db) }
+                sqlite3_reset(other)
+            }
             for packet in packets {
-                let decoded = StoredHistoryReading(packet)
-                sqlite3_bind_text(insert, 1, strap.uuidString, -1, transient)
-                _ = packet.withUnsafeBytes {
-                    sqlite3_bind_blob(insert, 2, $0.baseAddress, Int32($0.count), transient)
+                let heart = StoredHistoryReading(packet), motion = StoredHistoryMotion(packet)
+                guard let time = heart?.time ?? motion?.time else {
+                    try keepWhole(packet)
+                    continue
                 }
-                if let decoded {
-                    sqlite3_bind_double(insert, 3, decoded.time)
-                    sqlite3_bind_int(insert, 4, Int32(decoded.heart.bpm))
+                let checksum = Self.checksum(packet)
+                sqlite3_bind_double(insert, 1, time)
+                sqlite3_bind_int64(insert, 2, number)
+                sqlite3_bind_int64(insert, 3, checksum)
+                if let heart {
+                    sqlite3_bind_int(insert, 4, Int32(heart.heart.bpm))
                 } else {
-                    sqlite3_bind_null(insert, 3)
                     sqlite3_bind_null(insert, 4)
                 }
-                let intervals = decoded?.heart.intervals ?? []
-                sqlite3_bind_int(insert, 5, Int32(intervals.count))
-                sqlite3_bind_text(insert, 6, intervals.map { String($0) }.joined(separator: ","),
+                sqlite3_bind_text(insert, 5, (heart?.heart.intervals ?? []).map { String(Int($0)) }.joined(separator: ","),
                                   -1, transient)
-                guard sqlite3_step(insert) == SQLITE_DONE else { throw Self.error(db) }
-                if decoded != nil { imported += Int(sqlite3_changes(db)) }
-                sqlite3_reset(insert)
-                if let decodedMotion = StoredHistoryMotion(packet) {
-                    sqlite3_bind_text(motion, 1, strap.uuidString, -1, transient)
-                    sqlite3_bind_double(motion, 2, decodedMotion.time)
-                    sqlite3_bind_double(motion, 3, decodedMotion.axis.x)
-                    sqlite3_bind_double(motion, 4, decodedMotion.axis.y)
-                    sqlite3_bind_double(motion, 5, decodedMotion.axis.z)
-                    guard sqlite3_step(motion) == SQLITE_DONE else { throw Self.error(db) }
-                    motionCount += Int(sqlite3_changes(db))
-                    sqlite3_reset(motion)
+                if let axis = motion?.axis {
+                    let values = [Float(axis.x), Float(axis.y), Float(axis.z)]
+                    _ = values.withUnsafeBytes { sqlite3_bind_blob(insert, 6, $0.baseAddress, Int32($0.count), transient) }
+                } else {
+                    sqlite3_bind_null(insert, 6)
                 }
+                guard sqlite3_step(insert) == SQLITE_DONE else { throw Self.error(db) }
+                let isNew = sqlite3_changes(db) > 0
+                sqlite3_reset(insert)
+                // The strap can send a batch again. Count each record once, but keep a
+                // different record that claims the same time.
+                guard isNew else {
+                    sqlite3_bind_double(saved, 1, time)
+                    sqlite3_bind_int64(saved, 2, number)
+                    guard sqlite3_step(saved) == SQLITE_ROW else { throw Self.error(db) }
+                    let same = sqlite3_column_int64(saved, 0) == checksum
+                    sqlite3_reset(saved)
+                    if !same { try keepWhole(packet) }
+                    continue
+                }
+                new[packet.count, default: []].append((time, packet))
+                if heart != nil { imported += 1 }
+                if motion != nil { motionCount += 1 }
+                if let skin = StoredSkinTemperature(packet) {
+                    sqlite3_bind_text(warmth, 1, strap.uuidString, -1, transient)
+                    sqlite3_bind_int64(warmth, 2, Int64(skin.time / 60))
+                    sqlite3_bind_double(warmth, 3, skin.celsius)
+                    guard sqlite3_step(warmth) == SQLITE_DONE else { throw Self.error(db) }
+                    sqlite3_reset(warmth)
+                }
+            }
+            for records in new.values {
+                guard let packed = FramePacking.pack(records: records.map(\.frame)) else {
+                    for record in records { try keepWhole(record.frame) }
+                    continue
+                }
+                let pack = try Self.prepare(db, """
+                    INSERT INTO strap_record_packs (strap, first, last, records) VALUES (?, ?, ?, ?)
+                    """)
+                defer { sqlite3_finalize(pack) }
+                sqlite3_bind_int64(pack, 1, number)
+                sqlite3_bind_double(pack, 2, records.map(\.time).min()!)
+                sqlite3_bind_double(pack, 3, records.map(\.time).max()!)
+                _ = packed.withUnsafeBytes { sqlite3_bind_blob(pack, 4, $0.baseAddress, Int32($0.count), transient) }
+                guard sqlite3_step(pack) == SQLITE_DONE else { throw Self.error(db) }
             }
             try Self.execute(db, "COMMIT")
             importedMotion += motionCount
             return imported
         } catch {
-            sqlite3_reset(insert)
+            for statement in [insert, saved, other, warmth] { sqlite3_reset(statement) }
             try? Self.execute(db, "ROLLBACK")
             throw error
         }
+    }
+
+    /// A short number for each strap, so a million rows don't repeat its long ID.
+    private func strapNumber(_ strap: UUID) throws -> Int64 {
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        for sql in ["INSERT OR IGNORE INTO straps (strap) VALUES (?)", "SELECT id FROM straps WHERE strap = ?"] {
+            let query = try Self.prepare(db, sql)
+            defer { sqlite3_finalize(query) }
+            sqlite3_bind_text(query, 1, strap.uuidString, -1, transient)
+            switch sqlite3_step(query) {
+            case SQLITE_ROW: return sqlite3_column_int64(query, 0)
+            case SQLITE_DONE: continue
+            default: throw Self.error(db)
+            }
+        }
+        throw Self.error(db)
+    }
+
+    /// Tells apart two records with the same time (FNV-1a).
+    private static func checksum(_ frame: Data) -> Int64 {
+        Int64(frame.reduce(UInt32(2_166_136_261)) { ($0 ^ UInt32($1)) &* 16_777_619 })
+    }
+
+    /// The strap's stored records exactly as sent, for anything the app learns to read later.
+    func storedRecords(in window: DateInterval) throws -> [Data] {
+        let query = try Self.prepare(db, """
+            SELECT records FROM strap_record_packs WHERE last >= ? AND first < ? ORDER BY first
+            """)
+        defer { sqlite3_finalize(query) }
+        sqlite3_bind_double(query, 1, window.start.timeIntervalSince1970)
+        sqlite3_bind_double(query, 2, window.end.timeIntervalSince1970)
+        var found: [Data] = []
+        var step = sqlite3_step(query)
+        while step == SQLITE_ROW {
+            let packed = Data(UnsafeRawBufferPointer(start: sqlite3_column_blob(query, 0), count: Int(sqlite3_column_bytes(query, 0))))
+            guard let records = FramePacking.unpackRecords(packed) else { throw CocoaError(.fileReadCorruptFile) }
+            found += records.filter {
+                guard let time = StoredHistoryReading($0)?.time ?? StoredHistoryMotion($0)?.time else { return false }
+                return window.start.timeIntervalSince1970 <= time && time < window.end.timeIntervalSince1970
+            }
+            step = sqlite3_step(query)
+        }
+        guard step == SQLITE_DONE else { throw Self.error(db) }
+        return found
     }
 
     func buckets(from start: Date, to end: Date, seconds: Int) throws -> [HeartBucket] {
@@ -954,8 +1114,11 @@ final class HeartHistory {
 
     private func storedMovement(in window: DateInterval, excluding live: [MotionReading]) throws -> [MotionReading] {
         let query = try Self.prepare(db, """
-            SELECT strap, observed, x, y, z FROM strap_motion
-            WHERE observed >= ? AND observed < ? ORDER BY observed
+            SELECT strap, observed, x, y, z, NULL FROM strap_motion WHERE observed >= ?1 AND observed < ?2
+            UNION ALL
+            SELECT straps.strap, observed, 0, 0, 0, axis FROM strap_records JOIN straps ON straps.id = strap_records.strap
+            WHERE observed >= ?1 AND observed < ?2 AND axis IS NOT NULL
+            ORDER BY 2
             """)
         defer { sqlite3_finalize(query) }
         sqlite3_bind_double(query, 1, window.start.timeIntervalSince1970)
@@ -968,8 +1131,12 @@ final class HeartHistory {
             guard let source = sqlite3_column_text(query, 0) else { throw Self.error(db) }
             let strap = String(cString: source)
             let stamp = sqlite3_column_double(query, 1)
-            let axis = SIMD3(sqlite3_column_double(query, 2), sqlite3_column_double(query, 3),
+            var axis = SIMD3(sqlite3_column_double(query, 2), sqlite3_column_double(query, 3),
                              sqlite3_column_double(query, 4))
+            if let packed = sqlite3_column_blob(query, 5), sqlite3_column_bytes(query, 5) == 12 {
+                let values = (0..<3).map { UnsafeRawPointer(packed).loadUnaligned(fromByteOffset: 4 * $0, as: Float.self) }
+                axis = SIMD3(Double(values[0]), Double(values[1]), Double(values[2]))
+            }
             if let prior = previous[strap], (0.45...2.0).contains(stamp - prior.0),
                !liveMinutes.contains(Int((stamp - window.start.timeIntervalSince1970) / 60)) {
                 let delta = axis - prior.1
@@ -1457,6 +1624,36 @@ final class HeartHistory {
                      lastBPM: sqlite3_column_type(query, 5) == SQLITE_NULL ? nil : Int(sqlite3_column_int(query, 5)))
     }
 
+    /// One value a night, newest first, with the change from the wearer's own usual.
+    func skinTemperatures(for nights: [NightSleep]) throws -> [NightSkinTemperature] {
+        let query = try Self.prepare(db, """
+            SELECT strap, minute, total / samples FROM skin_temperature
+            WHERE minute >= ? AND minute < ? AND samples >= 10 ORDER BY minute
+            """)
+        defer { sqlite3_finalize(query) }
+        var found: [NightSkinTemperature] = []
+        for night in nights where night.wake > night.onset {
+            sqlite3_bind_int64(query, 1, Int64(night.onset.timeIntervalSince1970 / 60))
+            sqlite3_bind_int64(query, 2, Int64((night.wake.timeIntervalSince1970 / 60).rounded(.up)))
+            var minutes: [String: [SkinTemperatureMinute]] = [:]
+            var step = sqlite3_step(query)
+            while step == SQLITE_ROW {
+                let strap = String(cString: sqlite3_column_text(query, 0))
+                minutes[strap, default: []].append(.init(
+                    time: Date(timeIntervalSince1970: Double(sqlite3_column_int64(query, 1)) * 60),
+                    celsius: sqlite3_column_double(query, 2)))
+                step = sqlite3_step(query)
+            }
+            guard step == SQLITE_DONE else { throw Self.error(db) }
+            sqlite3_reset(query)
+            if let (strap, worn) = minutes.max(by: { $0.value.count < $1.value.count }),
+               let value = SkinTemperature.night(worn, in: .init(start: night.onset, end: night.wake)) {
+                found.append(.init(windowEnd: night.endOfWindow, strap: strap, celsius: value))
+            }
+        }
+        return SkinTemperature.compared(found)
+    }
+
     func vitalsSnapshot() throws -> VitalsSnapshot {
         let query = try Self.prepare(db,
             "SELECT observed, rate, duration FROM breathing_estimates ORDER BY observed DESC LIMIT 1")
@@ -1543,6 +1740,26 @@ final class HeartHistory {
                     try execute(db, "ALTER TABLE motion_readings ADD COLUMN \(column) REAL")
                 }
             }
+            try execute(db, "COMMIT")
+        } catch {
+            try? execute(db, "ROLLBACK")
+            throw error
+        }
+    }
+
+    /// Swaps a view for a newer version. Views hold no data, so nothing is lost.
+    private static func replaceView(_ name: String, in db: OpaquePointer, with sql: String) throws {
+        let query = try prepare(db, "SELECT 1 FROM sqlite_master WHERE type = 'view' AND name = ? AND sql = ?")
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        sqlite3_bind_text(query, 1, name, -1, transient)
+        sqlite3_bind_text(query, 2, sql, -1, transient)
+        let current = sqlite3_step(query) == SQLITE_ROW
+        sqlite3_finalize(query)
+        guard !current else { return }
+        try execute(db, "BEGIN IMMEDIATE")
+        do {
+            try execute(db, "DROP VIEW IF EXISTS \(name)")
+            try execute(db, sql)
             try execute(db, "COMMIT")
         } catch {
             try? execute(db, "ROLLBACK")

@@ -190,20 +190,29 @@ struct DashboardScreen: View {
         }
     }
 
+    @ViewBuilder
     private var deviceButton: some View {
-        Button(action: openStrap) {
-            Label(capture.pairedName == nil ? "Pair strap" : capture.battery.map { "\($0)%" } ?? "Device",
-                  systemImage: capture.battery == nil ? "sensor.tag.radiowaves.forward" : "battery.100percent")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(capture.connected ? StrapPalette.accent : .secondary)
-                .padding(.horizontal, 12).padding(.vertical, 10)
-                .frame(minHeight: 44)
-                .background(StrapPalette.raised, in: Capsule())
+        if capture.pairedName == nil {
+            Button(action: openStrap) { deviceLabel("Pair strap") }
+                .buttonStyle(.plain)
+                .accessibilityHint("Open device settings")
+        } else {
+            NavigationLink { BatteryScreen(capture: capture) } label: {
+                deviceLabel(capture.battery.map { "\($0)%" } ?? "Battery")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(capture.batteryReading.map { "Strap battery \($0.percent) percent, last reported" } ?? "Strap battery")
+            .accessibilityHint("Open the battery chart")
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(capture.batteryReading.map { "Strap battery \($0.percent) percent, last reported" } ??
-                            (capture.pairedName == nil ? "Pair strap" : "Open device settings"))
-        .accessibilityHint("Open device settings")
+    }
+
+    private func deviceLabel(_ title: String) -> some View {
+        Label(title, systemImage: capture.battery == nil ? "sensor.tag.radiowaves.forward" : "battery.100percent")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(capture.connected ? StrapPalette.accent : .secondary)
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .frame(minHeight: 44)
+            .background(StrapPalette.raised, in: Capsule())
     }
 
     private var overview: some View {

@@ -93,6 +93,38 @@ func vendorBatteryPercent(_ frame: [UInt8]) -> Int? {
 }
 
 enum StrapClock {
+    /// A strap that ran flat can lose its clock, and then it holds back stored readings
+    /// or dates them wrongly. Firmware versions expect 9 or 8 bytes and accept the wrong
+    /// length without using it, so the live timestamps have to confirm the result.
+    struct Check {
+        private(set) var attempts = 0
+        private var wrong = 0
+        private var lastSent: Date?
+
+        /// Call with each compact heart packet, the only live packet that always has the strap's time.
+        mutating func note(_ frame: [UInt8], received: Date) {
+            guard frame.count == 28, frame[4] == 0x28, frame[5] == 2 else { return }
+            if StrapClock.observed(StrapClock.timestamp(frame, at: 6), received: received) == nil {
+                wrong += 1
+            } else {
+                wrong = 0
+                attempts = 0
+            }
+        }
+
+        /// Late Bluetooth deliveries look wrong for a moment, so this waits for a steady run.
+        mutating func payload(at now: Date) -> [UInt8]? {
+            guard wrong >= 10, attempts < 4,
+                  lastSent.map({ now.timeIntervalSince($0) >= 30 }) ?? true,
+                  let seconds = StrapAlarmPacket.seconds(now) else { return nil }
+            let padding = attempts.isMultiple(of: 2) ? 5 : 4
+            attempts += 1
+            wrong = 0
+            lastSent = now
+            return seconds + [UInt8](repeating: 0, count: padding)
+        }
+    }
+
     /// Gen4 timestamps contain Unix seconds and 1/32768-second ticks.
     static func timestamp(_ frame: [UInt8], at offset: Int) -> Double? {
         guard frame.count >= offset + 6 else { return nil }
@@ -122,7 +154,11 @@ struct StrapFrames {
     private(set) var discarded: UInt64 = 0
 
     static func command(_ number: UInt8, sequence: UInt8, payload: [UInt8] = [0]) -> Data {
-        let body: [UInt8] = [0x23, sequence, number] + payload
+        frame([0x23, sequence, number] + payload)
+    }
+
+    /// Adds the start byte, length and checksums that every strap packet has.
+    static func frame(_ body: [UInt8]) -> Data {
         let size = body.count + 4
         let length = [UInt8(truncatingIfNeeded: size), UInt8(truncatingIfNeeded: size >> 8)]
         let checksum = crc32(body[...])

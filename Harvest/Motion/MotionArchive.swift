@@ -159,7 +159,7 @@ final class MotionArchive {
         sqlite3_bind_int64(insert, 2, identity.token)
         bind(strap.uuidString, to: insert, at: 3)
         sqlite3_bind_double(insert, 4, received.timeIntervalSince1970)
-        _ = frame.withUnsafeBytes { sqlite3_bind_blob(insert, 5, $0.baseAddress, Int32($0.count), Self.copy) }
+        _ = FramePacking.pack(frame).withUnsafeBytes { sqlite3_bind_blob(insert, 5, $0.baseAddress, Int32($0.count), Self.copy) }
         guard sqlite3_step(insert) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
         return sqlite3_changes(db) > 0
     }
@@ -238,8 +238,7 @@ final class MotionArchive {
             sqlite3_bind_double(statement, 1, recording.started.timeIntervalSince1970)
             sqlite3_bind_double(statement, 2, recording.ended?.timeIntervalSince1970 ?? 1e12)
             while sqlite3_step(statement) == SQLITE_ROW {
-                frames.append([UInt8](UnsafeRawBufferPointer(start: sqlite3_column_blob(statement, 0),
-                                                             count: Int(sqlite3_column_bytes(statement, 0)))))
+                if let frame = Self.frame(in: statement, column: 0) { frames.append(frame) }
             }
         }
         return frames
@@ -252,9 +251,9 @@ final class MotionArchive {
             sqlite3_bind_double(statement, 1, start.timeIntervalSince1970)
             sqlite3_bind_double(statement, 2, end.timeIntervalSince1970)
             while sqlite3_step(statement) == SQLITE_ROW {
+                guard let frame = Self.frame(in: statement, column: 0) else { continue }
                 found.append(.init(
-                    frame: [UInt8](UnsafeRawBufferPointer(start: sqlite3_column_blob(statement, 0),
-                                                          count: Int(sqlite3_column_bytes(statement, 0)))),
+                    frame: frame,
                     received: sqlite3_column_double(statement, 1),
                     strap: sqlite3_column_text(statement, 2).map { String(cString: $0) } ?? ""))
             }
@@ -292,10 +291,37 @@ final class MotionArchive {
         return current
     }
 
-    /// A single self-contained copy for moving off the phone.
+    /// A single self-contained copy for moving off the phone, with every packet as the strap sent it.
     func export(to destination: URL) throws {
         try? FileManager.default.removeItem(at: destination)
         try run("VACUUM INTO ?") { bind(destination.path, to: $0, at: 1) }
+        var copy: OpaquePointer?
+        defer { sqlite3_close(copy) }
+        guard sqlite3_open_v2(destination.path, &copy, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
+              sqlite3_create_function_v2(copy, "unpacked", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC, nil, { context, _, values in
+                  guard let value = values?[0], let frame = FramePacking.unpack(MotionArchive.bytes(of: value)) else {
+                      sqlite3_result_error(context, "A motion packet is damaged", -1)
+                      return
+                  }
+                  frame.withUnsafeBytes {
+                      sqlite3_result_blob(context, $0.baseAddress, Int32($0.count), unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+                  }
+              }, nil, nil, nil) == SQLITE_OK,
+              // The copy can be made again, so it needs no journal.
+              sqlite3_exec(copy, "PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF", nil, nil, nil) == SQLITE_OK,
+              sqlite3_exec(copy, "UPDATE packets SET frame = unpacked(frame) WHERE substr(frame, 1, 1) = x'01'",
+                           nil, nil, nil) == SQLITE_OK else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+
+    private static func frame(in statement: OpaquePointer, column: Int32) -> [UInt8]? {
+        FramePacking.unpack([UInt8](UnsafeRawBufferPointer(start: sqlite3_column_blob(statement, column),
+                                                           count: Int(sqlite3_column_bytes(statement, column)))))
+    }
+
+    private static func bytes(of value: OpaquePointer) -> [UInt8] {
+        [UInt8](UnsafeRawBufferPointer(start: sqlite3_value_blob(value), count: Int(sqlite3_value_bytes(value))))
     }
 
     var bytes: Int64 {

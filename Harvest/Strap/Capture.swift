@@ -80,6 +80,7 @@ final class Capture: NSObject, ObservableObject {
     @Published private(set) var latestRecoveryWindow: Date?
     @Published private(set) var recoveryError: Bool = false
     @Published private(set) var sleepNights: [NightSleep] = []
+    @Published private(set) var skinTemperatures: [NightSkinTemperature] = []
     @Published private(set) var sleepNaps: [SleepNap] = []
     @Published private(set) var sleepNeedComparisons: [SleepNeedComparison] = []
     @Published private(set) var sleepNeedComparisonStatus = SleepNeedComparisonStatus.awaitingNight
@@ -220,6 +221,8 @@ final class Capture: NSObject, ObservableObject {
     private var eventDecoder = StrapFrames()
     private var responseDecoder = StrapFrames()
     private var backfill: StrapHistorySync?
+    private var backfillMismatches = 0
+    private var strapClock = StrapClock.Check()
     private var backfillStarted: Date?
     private var backfillProgress: Date?
     private var backfillImported = 0
@@ -590,6 +593,17 @@ final class Capture: NSObject, ObservableObject {
         }.value
     }
 
+    /// Signals from one night that stand out from the wearer's last four weeks.
+    func unusualSignals(on windowEnd: Date) -> [NightSignals] {
+        NightSignals.unusual(on: windowEnd, nights: [
+            .skinTemperature: skinTemperatures.filter { $0.strap == skinTemperatures.first { $0.windowEnd == windowEnd }?.strap }
+                .map { ($0.windowEnd, $0.celsius) },
+            .restingPulse: recoveryNights.map { ($0.windowEnd, $0.restingHeartRate) },
+            .breathing: sleepNights.compactMap { night in night.detail?.breathingRate.map { (night.endOfWindow, $0) } },
+            .heartRateVariability: hrvNights.map { ($0.windowEnd, $0.milliseconds) },
+        ])
+    }
+
     func latestLiveHRV(now: Date = Date()) throws -> RecentHRV? {
         if history == nil { history = try HeartHistory(directory: storeDirectory) }
         let end = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970 / 300) * 300)
@@ -643,17 +657,20 @@ final class Capture: NSObject, ObservableObject {
                 } else {
                     capture = nil
                 }
-                return (review, latest.end, capture, naps, comparison)
+                // Stored records can arrive hours later, so this is worked out again at each review.
+                let skin = try store.skinTemperatures(for: review.sleep)
+                return (review, latest.end, capture, naps, comparison, skin)
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.reviewingNight = false
                 switch result {
-                case let .success((review, windowEnd, audit, naps, comparison)):
+                case let .success((review, windowEnd, audit, naps, comparison, skin)):
                     let changedWindow = self.latestRecoveryWindow != windowEnd
                     self.latestRecoveryWindow = windowEnd
                     self.sleepNights = review.sleep
                     self.sleepNaps = naps
+                    self.skinTemperatures = skin
                     self.recoveryNights = review.recovery
                     self.hrvNights = review.hrv
                     self.refreshLockScreen()
@@ -1241,41 +1258,28 @@ final class Capture: NSObject, ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: task)
     }
 
-    private func handleBackfillFrame(_ frame: [UInt8]) {
+    private func handleBackfillFrame(_ frame: [UInt8], onEventChannel: Bool = false) {
         guard !closing, backfill != nil else { return }
         if [0x2f, 0x31, 0x32, 0x35, 0x36, 0x37].contains(frame[4]) { backfillProgress = Date() }
-        guard let result = backfill?.receive(frame) else { return }
-        switch result {
-        case .batch(let batch):
-            do {
-                try storeBackfill(batch)
-            } catch {
-                stopBackfill("Stored readings couldn’t be saved")
-                return
+        guard let result = backfill?.receive(frame, onEventChannel: onEventChannel) else { return }
+        // Save first. The strap may clear a batch only after that.
+        do {
+            switch result {
+            case .batch(let batch), .interrupted(let batch): try storeBackfill(batch)
+            case .complete: break
             }
-            guard advanceStrapHistory else {
-                stopBackfill("First batch checked", retryAfter: 3600)
-                return
-            }
-            guard let token = batch.token else {
-                stopBackfill("Batch could not be verified. It will be checked again.")
-                return
-            }
-            guard backfillStarted.map({ Date().timeIntervalSince($0) < 120 }) == true else {
-                stopBackfill("Saved a portion of strap history", retryAfter: 30)
-                return
-            }
+        } catch {
+            stopBackfill("Stored readings couldn’t be saved")
+            return
+        }
+        let elapsed = backfillStarted.map { Date().timeIntervalSince($0) } ?? .infinity
+        switch StrapHistorySync.step(after: result, advance: advanceStrapHistory, elapsed: elapsed,
+                                     mismatches: &backfillMismatches) {
+        case .confirm(let token):
             pendingHistoryWrite = (.historyAdvance, [1] + token)
             flushHistoryCommand()
-        case .complete:
-            stopBackfill("Strap history checked", abort: false, retryAfter: 3600)
-        case .interrupted(let batch):
-            do {
-                try storeBackfill(batch)
-                stopBackfill("History transfer interrupted")
-            } catch {
-                stopBackfill("Stored readings couldn’t be saved")
-            }
+        case .stop(let message, let delay, let abort):
+            stopBackfill(message, abort: abort, retryAfter: delay)
         }
     }
 
@@ -1665,6 +1669,8 @@ final class Capture: NSObject, ObservableObject {
             close(reason: "Reconnecting after Bluetooth stopped responding")
         } else if repairNightHeartStream(at: now) {
             return
+        } else if !alarmBusy, collectionEnabled, !closing, let payload = strapClock.payload(at: now) {
+            send(.alarmClock, payload: payload)
         } else if !isOvernight(now), !rawSampling, lastVendorHeart.map({ now.timeIntervalSince($0) >= 25 }) ?? true,
                   lastLiveRequest.map({ now.timeIntervalSince($0) >= 30 }) ?? true {
             send(.live, payload: [1])
@@ -1788,16 +1794,31 @@ final class Capture: NSObject, ObservableObject {
         if let encoded = try? JSONEncoder().encode(reading) {
             defaults.set(encoded, forKey: Self.batteryKey(peripheral.identifier))
         }
+        if history == nil { history = try? HeartHistory(directory: storeDirectory) }
+        try? history?.saveBattery(reading, strap: peripheral.identifier)
         batteryRefreshDeadline?.cancel()
         pendingBatteryRefresh = false
         refreshingBattery = false
         batteryMessage = nil
     }
 
+    /// Saved levels for the paired strap, oldest first.
+    func batteryHistory(since start: Date) throws -> [StrapBatteryReading] {
+        #if targetEnvironment(simulator)
+        let paired = simulatedStrap ? simulatedStrapID : pairedID
+        #else
+        let paired = pairedID
+        #endif
+        guard let paired else { return [] }
+        if history == nil { history = try HeartHistory(directory: storeDirectory) }
+        return try history?.batteryReadings(for: paired, since: start) ?? []
+    }
+
     private func recordLinkOpen(on peripheral: CBPeripheral) {
         guard !recordedLink else { return }
         recordedLink = true
         linkOpenedAt = Date()
+        strapClock = .init()
         let id = peripheral.identifier
         if history == nil { history = try? HeartHistory(directory: storeDirectory) }
         let last = try? history?.connectionEvents(for: id, limit: 1).first
@@ -2134,8 +2155,10 @@ extension Capture: CBCentralManagerDelegate, CBPeripheralDelegate {
             if !frames.isEmpty { lastLinkActivity = Date() }
             if original != decoder.discarded { backfill?.markTransportLoss() }
             for frame in frames {
+                let inBatch = backfill != nil
                 handleBackfillFrame(frame)
                 recordAlarmEvent(frame)
+                strapClock.note(frame, received: now)
                 if frame[4] == 0x28, let reading = HeartReading.vendor(frame) {
                     if queueHeart(reading, received: now) { hasHeartReading = true }
                 } else if frame[4] == 0x2b {
@@ -2152,7 +2175,7 @@ extension Capture: CBCentralManagerDelegate, CBPeripheralDelegate {
                 } else if frame[4] == 0x33 {
                     archiveMotion(frame, received: now)
                     saveCompactMotion(frame, at: now)
-                } else if frame[4] == 0x30 || frame[4] == 0x2f { recordVitalSignal(frame) }
+                } else if frame[4] == 0x30 || (frame[4] == 0x2f && !inBatch) { recordVitalSignal(frame) }
             }
         case Self.events:
             let original = eventDecoder.discarded
@@ -2160,7 +2183,7 @@ extension Capture: CBCentralManagerDelegate, CBPeripheralDelegate {
             if !frames.isEmpty { lastLinkActivity = Date() }
             if original != eventDecoder.discarded { backfill?.markTransportLoss() }
             for frame in frames {
-                handleBackfillFrame(frame)
+                handleBackfillFrame(frame, onEventChannel: true)
                 recordAlarmEvent(frame)
                 if frame[4] == 0x30 { recordVitalSignal(frame) }
                 if frame[4] == 0x33 {

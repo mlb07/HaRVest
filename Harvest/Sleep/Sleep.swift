@@ -49,6 +49,7 @@ enum SleepEstimate {
         let states = minutes.map { classify($0, reference: reference) }
         var detail = describe(minutes, states: states)
         detail.manualTiming = true
+        detail.breathingRate = NightBreathing.rate(in: bounds, heart: heart)
         return .init(endOfWindow: window.end, onset: bounds.start, wake: bounds.end,
                      asleepMinutes: states.filter { $0 == .quiet }.count,
                      awakeMinutes: states.filter { $0 == .active }.count,
@@ -124,9 +125,10 @@ enum SleepEstimate {
         let states = Array(minutes[first...final])
         var detail = describe(Array(timeline[first...final]), states: states)
         detail.detectedWake = detectedWake
-        return NightSleep(endOfWindow: window.end,
-                          onset: window.start.addingTimeInterval(Double(first) * 60),
-                          wake: window.start.addingTimeInterval(Double(final + 1) * 60),
+        let night = DateInterval(start: window.start.addingTimeInterval(Double(first) * 60),
+                                 end: window.start.addingTimeInterval(Double(final + 1) * 60))
+        detail.breathingRate = NightBreathing.rate(in: night, heart: heart)
+        return NightSleep(endOfWindow: window.end, onset: night.start, wake: night.end,
                           asleepMinutes: quiet, awakeMinutes: states.filter { $0 == .active }.count,
                           unknownMinutes: states.filter { $0 == .unknown }.count,
                           uncertainTiming: uncertain, detail: detail)

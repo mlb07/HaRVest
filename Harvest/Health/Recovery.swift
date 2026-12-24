@@ -186,7 +186,7 @@ struct OvernightReview {
             let oldRecovery = recovery.first { abs($0.windowEnd.timeIntervalSince(window.end)) < 12 * 3600 }
             let oldHRV = hrv.first { abs($0.windowEnd.timeIntervalSince(window.end)) < 12 * 3600 }
             var motion = try history.motionReadings(in: observed)
-            let reference = coverage.inputs?.heartRate ?? profile?.restingHeartRateBaseline
+            let reference = coverage.restingHeartRate ?? profile?.restingHeartRateBaseline
             let edit = try history.sleepEdit(windowEnd: oldSleep?.endOfWindow ?? window.end)
             var nightSleep: NightSleep?
             if let edit {
@@ -296,6 +296,8 @@ struct NightCoverage {
     let windows: Int
     let inputs: Inputs?
     var overnightHRV: Double?
+    /// Known even on a night too noisy for HRV, so finding sleep doesn't depend on HRV.
+    var restingHeartRate: Double?
 
     struct Inputs {
         let hrv: Double
@@ -341,14 +343,16 @@ enum RecoveryMath {
            last.block - first.block >= 36 {
             overnightHRV = median(estimates.map(\.milliseconds))
         }
-        var inputs: NightCoverage.Inputs?
-        if stableMinutes.count >= 240, let overnightHRV {
+        var restingHeartRate: Double?
+        if stableMinutes.count >= 240 {
             let minutes = stableMinutes.map { median($0.map(Double.init)) }.sorted()
-            let quietMinutes = Array(minutes.prefix(max(1, minutes.count / 4)))
-            inputs = .init(hrv: overnightHRV, heartRate: median(quietMinutes))
+            restingHeartRate = median(Array(minutes.prefix(max(1, minutes.count / 4))))
+        }
+        let inputs = overnightHRV.flatMap { hrv in
+            restingHeartRate.map { NightCoverage.Inputs(hrv: hrv, heartRate: $0) }
         }
         return NightCoverage(minutes: stableMinutes.count, windows: estimates.count,
-                             inputs: inputs, overnightHRV: overnightHRV)
+                             inputs: inputs, overnightHRV: overnightHRV, restingHeartRate: restingHeartRate)
     }
 
     static func latestHRV(_ readings: [OvernightReading], in completeWindows: DateInterval) -> RecentHRV? {
@@ -361,45 +365,19 @@ enum RecoveryMath {
         -> (minutes: [[Int]], windows: [(block: Int, milliseconds: Double)]) {
         var heartByMinute: [Int: [Int]] = [:]
         var heartSecondsByMinute: [Int: Set<Int>] = [:]
-        var squaredDifferencesByBlock: [Int: [Double]] = [:]
-        var previous: OvernightReading?
+        var inside: [OvernightReading] = []
         for reading in readings where reading.time >= window.start && reading.time < window.end {
             let seconds = Int(reading.time.timeIntervalSince(window.start))
             guard (25...235).contains(reading.bpm) else { continue }
             if heartSecondsByMinute[seconds / 60, default: []].insert(seconds).inserted {
                 heartByMinute[seconds / 60, default: []].append(reading.bpm)
             }
-            guard !reading.intervals.isEmpty else {
-                // A packet without a beat can be normal at low rest HR. A larger time
-                // break is checked explicitly when the next beat arrives.
-                continue
-            }
-
-            let block = seconds / 300
-            var values = reading.intervals
-            if let prior = previous, let last = prior.intervals.last {
-                let gap = reading.time.timeIntervalSince(prior.time)
-                let represented = values.reduce(0, +) / 1000
-                if gap >= 0.2, gap <= 2.5, abs(gap - represented) <= 0.5,
-                   Int(prior.time.timeIntervalSince(window.start)) / 300 == block {
-                    values.insert(last, at: 0)
-                }
-            }
-            previous = reading
-            for (earlier, later) in zip(values, values.dropFirst()) {
-                guard (300...2000).contains(earlier), (300...2000).contains(later),
-                      abs(earlier - later) / max(earlier, later) <= 0.25 else { continue }
-                squaredDifferencesByBlock[block, default: []].append(pow(earlier - later, 2))
-            }
+            inside.append(reading)
         }
         let stableMinutes = heartByMinute.values.filter { $0.count >= 15 }
-        let estimates: [(block: Int, milliseconds: Double)] = squaredDifferencesByBlock.compactMap { block, differences in
-            guard differences.count >= 60,
-                  (0..<5).filter({ (heartByMinute[block * 5 + $0]?.count ?? 0) >= 15 }).count >= 4
-            else { return nil }
-            let estimate = sqrt(differences.reduce(0, +) / Double(differences.count))
-            return estimate > 0 ? (block, estimate) : nil
-        }.sorted { $0.block < $1.block }
+        let estimates = HeartVariability.blocks(inside, from: window.start).filter { block in
+            (0..<5).filter({ (heartByMinute[block.index * 5 + $0]?.count ?? 0) >= 15 }).count >= 4
+        }.map { (block: $0.index, milliseconds: $0.milliseconds) }
         return (Array(stableMinutes), estimates)
     }
 

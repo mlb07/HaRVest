@@ -2,7 +2,7 @@
 
 An open-source iPhone app compatible with the 4.0 strap. It connects over Bluetooth and keeps everything on your phone, with no account, cloud or subscription.
 
-It shows heart rate, HRV, sleep, recovery, strain, calories and workouts, and can name detected workouts and count steps in motion recordings.
+It shows heart rate, HRV, sleep, breathing rate, skin temperature changes, recovery, strain, calories, workouts and strap battery history, and can name detected workouts and count steps in motion recordings.
 
 Motion records by itself while you move and during workouts, and rests when you are still.
 
@@ -16,7 +16,8 @@ Recovery scores need a baseline from at least 60 nights of your own exported his
 
 ## Good to know
 
-- Calories, workout names, step counts and automatic motion are experimental. None has been checked on a 4.0 strap yet, and battery use is unknown.
+- HRV, breathing rate, skin temperature, calories, workout names, step counts and automatic motion are experimental. None has been checked on a 4.0 strap yet, and battery use is unknown.
+- Skin temperature needs "Continue past the first batch" turned on in the Device tab. The strap may then clear its own copy of records once your phone has saved them.
 - Before using another strap app, choose Device > Disconnect strap so motion is turned off first.
 - This is a hobby project, not a medical device.
 

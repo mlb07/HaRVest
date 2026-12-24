@@ -27,7 +27,7 @@ struct HRVScreen: View {
                     LabeledContent("Window ended", value: recent.end.formatted(.dateTime.hour().minute()))
                 } else {
                     Text(recentUnavailable ? "Recent HRV unavailable." :
-                         "Recent HRV pending.")
+                         "No steady pulse in the last 30 minutes. Moving the wrist hides it.")
                         .foregroundStyle(.secondary)
                 }
                 Text("This short reading uses RMSSD. Recovery uses the overnight estimate.")

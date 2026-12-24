@@ -28,6 +28,8 @@ struct SleepDetail: Codable, Equatable {
     var manualTiming: Bool? = nil
     var estimatedFromHeartRateOnly: Bool? = nil
     var detectedWake: Date? = nil
+    /// Breaths a minute, from the beat timing of the whole night.
+    var breathingRate: Double? = nil
 
     func minutes(of phase: SleepPhase) -> Int {
         phases.reduce(0) { $0 + ($1.phase == phase ? $1.minutes : 0) }
